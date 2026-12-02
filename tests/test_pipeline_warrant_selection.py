@@ -645,6 +645,54 @@ def test_warrant_selection_table_preserves_screening_ranks(remaining_symbols):
     assert rows == expected
 
 
+@pytest.mark.parametrize("with_sources", [True, False])
+def test_warrant_sell_rows_display_available_underlying_names(with_sources):
+    import re
+
+    from app.config import WarrantSelectionSettings
+    from app.routes.pipeline import templates
+
+    stages = {}
+    if with_sources:
+        stages = {
+            "screening": {"result": {
+                "selected": [{"symbol": "SELECTED", "name": "Selected Company"}],
+                "all_tickers": [
+                    {"symbol": "XEL", "name": "Xcel Energy"},
+                    {"symbol": "EXC", "name": None},
+                ],
+            }},
+            "monitoring": {"result": {"positions_to_roll": [
+                {"underlying_symbol": "EXC", "underlying_name": "Exelon & Co"},
+                {"underlying_symbol": "XEL", "underlying_name": "Different name"},
+            ]}},
+        }
+    html = templates.env.get_template("stages/warrant_selection.html").render(
+        execution={"execution_id": "exec1", "stages": stages},
+        qs_id="qs1",
+        stage_status="awaiting_review",
+        stage_result=WarrantSelectionResult(
+            selected=[], skipped=[], roll_sell_underlyings=["XEL", "EXC", "SELECTED", "UNKNOWN"],
+        ).model_dump(mode="json"),
+        warrant_selection_cfg={
+            **WarrantSelectionSettings().model_dump(), "min_months": 9, "max_months": 15,
+        },
+    )
+
+    rows = re.findall(
+        r'<span class="badge bg-danger">SELL</span></td>\s*<td>(.*?)</td>',
+        html,
+    )
+    assert len(rows) == 4
+    expected_names = ["Xcel Energy", "Exelon &amp; Co", "Selected Company", None]
+    for row, symbol, name in zip(rows, ["XEL", "EXC", "SELECTED", "UNKNOWN"], expected_names):
+        assert f"<code>{symbol}</code>" in row
+        if with_sources and name:
+            assert f">{name}</span>" in row
+        else:
+            assert "<span" not in row
+
+
 def test_warrant_selection_zero_slot_progress_message_counts_unsearched_candidates():
     from app.routes.pipeline import templates
 

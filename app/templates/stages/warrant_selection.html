@@ -121,6 +121,7 @@
       </div>
       {# Build screening rank order from the stored screening result #}
       {% set scr = execution.stages.screening.result if execution.stages and execution.stages.screening and execution.stages.screening.result else none %}
+      {% set mon = execution.stages.monitoring.result if execution.stages and execution.stages.monitoring and execution.stages.monitoring.result else none %}
       {% set scr_sel_syms = scr.selected | map(attribute='symbol') | list if scr else [] %}
       {% set scr_ordered = scr_sel_syms %}
       {% set entry_symbols = r.selected | map(attribute='underlying.symbol') | list %}
@@ -210,13 +211,24 @@
               {% set inc = r.roll_incumbents[sym] if r.roll_incumbents and sym in r.roll_incumbents else none %}
               {% set analyzed = r.analyzed_count[sym] if r.analyzed_count and sym in r.analyzed_count else 0 %}
               {% set top3_list = r.top3[sym] if r.top3 and sym in r.top3 else [] %}
+              {% set underlying = namespace(name=none) %}
+              {% if scr %}
+                {% for ticker in (scr.all_tickers | default([], true)) + (scr.selected | default([], true)) if ticker.symbol == sym and ticker.name and not underlying.name %}
+                  {% set underlying.name = ticker.name %}
+                {% endfor %}
+              {% endif %}
+              {% if mon and not underlying.name %}
+                {% for position in mon.positions_to_roll | default([], true) if position.underlying_symbol == sym and position.underlying_name and not underlying.name %}
+                  {% set underlying.name = position.underlying_name %}
+                {% endfor %}
+              {% endif %}
               <tr style="cursor:pointer"
                   data-top3='{{ top3_list | tojson }}'
                   data-analyzed="{{ analyzed }}"
                   onclick="loadWarrantDetailPanel('{{ qs_id }}', '{{ execution.execution_id }}', '{{ sym }}', this)">
                 <td>—</td>
                 <td><span class="badge bg-danger">SELL</span></td>
-                <td><code>{{ sym }}</code></td>
+                <td><code>{{ sym }}</code>{% if underlying.name %}<span class="text-muted small ms-1">{{ underlying.name }}</span>{% endif %}</td>
                 <td class="text-end text-muted small">{{ analyzed }}</td>
                 <td><code>{{ inc.warrant_wkn if inc else "—" }}</code></td>
                 <td class="small text-muted">{{ inc.warrant_isin if inc else "—" }}</td>

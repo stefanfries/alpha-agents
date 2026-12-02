@@ -397,8 +397,8 @@ between the two tables):
 | Column | Description |
 | ------ | ----------- |
 | `#` | Always `—` (roll candidates aren't part of the screening rank order) |
-| Type | `ROLL` (incumbent, muted, not clickable), `NEW` (replacement, clickable), or `KEEP` (incumbent retained, clickable) |
-| Underlying | Symbol + company name |
+| Type | `ROLL` (incumbent, muted, not clickable), `NEW` (replacement, clickable), or `SELL` (no suitable replacement, clickable) |
+| Underlying | Symbol + company name when available, including SELL rows |
 | Analyzed | Number of warrant details fetched and scored (blank on the `ROLL` row) |
 | WKN / ISIN | Warrant identifiers |
 | Strike / Maturity | Populated for both incumbent and replacement, enabling direct before→after comparison |
@@ -406,14 +406,12 @@ between the two tables):
 
 Each roll candidate renders as two stacked rows: `ROLL` (incumbent) directly above `NEW`
 (replacement), with a green `▲ {delta}` score badge on the `NEW` row when a replacement
-was selected. `KEEP` candidates (no replacement cleared `roll_min_improvement`, default
-`0.10`) render as a single row followed by a muted italic explanation row: *"No
-replacement scored ≥ {margin} above incumbent — click to see the N alternative(s)
-analyzed, all worse than the incumbent."*
+was selected. `SELL` candidates (no replacement cleared `roll_min_improvement`, default
+`0.10`) render as a single row followed by a muted italic explanation row.
 
-Only the `NEW` and `KEEP` rows are clickable — they use the identical
+Only the `NEW` and `SELL` rows are clickable — they use the identical
 `loadWarrantDetailPanel()` mechanism as Entries rows, so clicking shows the top-3
-alternatives analyzed for that underlying in the right-hand panel (for `KEEP` rows this
+alternatives analyzed for that underlying in the right-hand panel (for `SELL` rows this
 makes visible that every searched alternative scored worse than the incumbent). The
 `ROLL` (incumbent) row is informational only.
 
