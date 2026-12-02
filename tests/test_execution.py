@@ -19,6 +19,26 @@ from app.models.signals import (
 from app.risk_visualization import build_risk_view
 
 
+def test_execution_order_badges_distinguish_sell_from_buy():
+    from app.routes.pipeline import STAGES, STAGE_LABELS, templates
+
+    html = templates.env.get_template("stages/execution.html").render(
+        execution={"execution_id": "exec1"},
+        qs_id="qs1",
+        current_stage="execution",
+        stages=STAGES,
+        stage_labels=STAGE_LABELS,
+        stage_status="awaiting_review",
+        stage_result={"orders": [
+            {"ticker": {"symbol": "OLD"}, "side": "sell", "quantity": 3, "order_type": "market"},
+            {"ticker": {"symbol": "NEW"}, "side": "buy", "notional_eur": 1000, "order_type": "market"},
+        ]},
+    )
+
+    assert '<span class="badge bg-danger">sell</span>' in html
+    assert '<span class="badge bg-success">buy</span>' in html
+
+
 def _account_snapshot(positions: list[Position] = ()) -> PortfolioAccountSnapshot:
     now = datetime.now(timezone.utc)
     return PortfolioAccountSnapshot(
