@@ -267,6 +267,56 @@ def test_trend_indicator_snapshots_cover_bars_and_mark_state_changes():
         assert current["changed"] == expected
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("chart_name", ["chart_screening", "chart_warrant"])
+@pytest.mark.parametrize("overrides", [False, True])
+async def test_chart_tsi_thresholds_match_indicator_states(monkeypatch, chart_name, overrides):
+    import json
+
+    from app.routes import pipeline
+
+    config = {
+        "policy_tsi_above": False,
+        "policy_tsi_below_break": False,
+    }
+    if overrides:
+        config.update({"policy_tsi_new_min": -12.5, "policy_tsi_break_max": 37.25})
+
+    class FakeCollection:
+        async def find_one(self, selector, projection):
+            return {"config_overrides": {"screening": config}}
+
+    class FakeYFinance:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def fetch_ohlcv_batch(self, tickers, lookback_days):
+            closes = [100.0 + i * 0.5 for i in range(60)] + [
+                130.0 - i * 0.8 for i in range(20)
+            ]
+            return {tickers[0].symbol: _make_synthetic_bars(tickers[0], closes)}
+
+    monkeypatch.setattr(pipeline, "executions_collection", lambda: FakeCollection())
+    monkeypatch.setattr(pipeline, "YFinanceTool", FakeYFinance)
+    monkeypatch.setattr(pipeline.settings.screening, "policy_tsi_new_min", 15.5)
+    monkeypatch.setattr(pipeline.settings.screening, "policy_tsi_break_max", 22.25)
+
+    if chart_name == "chart_screening":
+        response = await pipeline.chart_screening("qs", "exec", "SYN", signals=0, regressions=0)
+    else:
+        response = await pipeline.chart_warrant("qs", "exec", "SYN")
+
+    data = json.loads(response.body.decode().split("data-chart='", 1)[1].split("'", 1)[0])
+    assert data["tsi_new_min"] == (-12.5 if overrides else 15.5)
+    assert data["tsi_break_max"] == (37.25 if overrides else 22.25)
+    snapshot = data["trend_indicators"][-1]
+    assert snapshot["states"]["tsi_above"] == (snapshot["values"]["tsi"] > data["tsi_new_min"])
+    assert snapshot["states"]["tsi_below"] == (snapshot["values"]["tsi"] < data["tsi_break_max"])
+
+
 def test_trend_signal_k2_emits_new_before_break_phase():
     from app.config import ScreeningSettings
 

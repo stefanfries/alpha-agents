@@ -54,6 +54,35 @@ def test_selected_entry_filter_and_row_markers():
     assert re.search(r'data-selected="false"\s+data-symbol="B"', html)
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is needed to exercise the tooltip")
+def test_tsi_tooltip_displays_distinct_configured_thresholds():
+    html = _render_screening()
+    line = next(line.strip().rstrip(",") for line in html.splitlines() if "['TSI'," in line)
+    harness = r"""
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const source = require('node:fs').readFileSync(0, 'utf8');
+const context = {
+  d: {tsi_new_min: 20.5, tsi_break_max: -3.25},
+  values: {tsi: 18.5},
+  states: {tsi_rising: true, tsi_falling: false, tsi_above: false, tsi_below: true},
+  indicatorText: (value, decimals) => value.toFixed(decimals),
+  yesNo: value => value ? 'yes' : 'no',
+  changedAny: () => false,
+};
+const row = vm.runInNewContext(source, context);
+assert.equal(row[1], '18.50 \u00b7 rising yes \u00b7 falling no \u00b7 above 20.5 no \u00b7 below -3.25 yes');
+"""
+    subprocess.run(
+        ["node", "-e", harness],
+        input=line,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        capture_output=True,
+    )
+
+
 @pytest.mark.skipif(
     shutil.which("node") is None,
     reason="Node.js is needed to exercise the inline filter",

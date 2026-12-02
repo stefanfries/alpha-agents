@@ -786,9 +786,12 @@ async def chart_screening(
     regressions: int = Query(default=0),
 ) -> HTMLResponse:
     execution = await executions_collection().find_one({"execution_id": execution_id}, _NO_ID)
-    scr_cfg: dict[str, Any] = {}
+    scr_cfg: dict[str, Any] = {
+        "policy_tsi_new_min": settings.screening.policy_tsi_new_min,
+        "policy_tsi_break_max": settings.screening.policy_tsi_break_max,
+    }
     if execution:
-        scr_cfg = execution.get("config_overrides", {}).get("screening", {})
+        scr_cfg.update(execution.get("config_overrides", {}).get("screening", {}))
     policy_cfg = TrendDetectionPolicyConfig.from_mapping(scr_cfg)
     try:
         t = Ticker(symbol=ticker)
@@ -831,6 +834,8 @@ async def chart_screening(
         "minus_di":       minus_di,
         "supertrend":     supertrend_data,
         "trend_indicators": trend_indicators,
+        "tsi_new_min":    policy_cfg.policy_tsi_new_min,
+        "tsi_break_max":  policy_cfg.policy_tsi_break_max,
         "min_adx":        policy_cfg.min_adx,
         "signal_markers": signal_markers,
     })
@@ -872,9 +877,12 @@ async def chart_warrant(qs_id: str, execution_id: str, ticker: str, strike: floa
     # `chart_symbol` overrides the underlying charted (e.g. an ADR's warrants are
     # written on the EUR-listed stock); it keeps candles in the strike currency.
     execution = await executions_collection().find_one({"execution_id": execution_id}, _NO_ID)
-    scr_cfg: dict[str, Any] = {}
+    scr_cfg: dict[str, Any] = {
+        "policy_tsi_new_min": settings.screening.policy_tsi_new_min,
+        "policy_tsi_break_max": settings.screening.policy_tsi_break_max,
+    }
     if execution:
-        scr_cfg = execution.get("config_overrides", {}).get("screening", {})
+        scr_cfg.update(execution.get("config_overrides", {}).get("screening", {}))
     policy_cfg = TrendDetectionPolicyConfig.from_mapping(scr_cfg)
 
     plot_symbol = chart_symbol or ticker
@@ -910,6 +918,8 @@ async def chart_warrant(qs_id: str, execution_id: str, ticker: str, strike: floa
         "sma200":     _compute_sma(closes, dates, 200),
         "supertrend": supertrend_data,
         "trend_indicators": trend_indicators,
+        "tsi_new_min": policy_cfg.policy_tsi_new_min,
+        "tsi_break_max": policy_cfg.policy_tsi_break_max,
         "adx":        [],
         "plus_di":    [],
         "minus_di":   [],
