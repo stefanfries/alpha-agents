@@ -86,6 +86,8 @@ Two depot types are supported:
 - `finance.account_balances` → latest cash records; account-backed spendable cash uses
     `balance` for Girokonto and Tagesgeld PLUS-Konto and `available_cash_amount` for
     Verrechnungskonto. The depot-capital estimate separately uses `balance` for all three.
+    Verrechnungskonto is required; the other two are optional but must be valid when present.
+    Optional accounts without balance records are treated as absent.
 
 **Virtual (paper-trading) depots** — stored in the `alpha_agents` database using an insert-only pattern identical to real depots:
 

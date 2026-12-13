@@ -58,9 +58,12 @@ class MonitoringResult(BaseModel):
 ```
 
 For real depots, `available_cash_eur` uses the newest EUR `balance` for Girokonto and
-Tagesgeld PLUS-Konto, and the newest EUR `available_cash_amount` for Verrechnungskonto.
-The latter reflects same-day BUY/SELL proceeds and costs. NAV adds this same cash amount to
-held-position value. Virtual depots use the latest `current_cash` snapshot.
+Tagesgeld PLUS-Konto, and the newest EUR `available_cash_amount` for Verrechnungskonto,
+which reflects same-day BUY/SELL proceeds and costs.
+Girokonto and Tagesgeld PLUS-Konto are optional; when present, their balances must be valid.
+Verrechnungskonto is required. An optional account with no balance record is treated as absent.
+NAV adds this same cash amount to held-position value. Virtual depots use the latest
+`current_cash` snapshot.
 
 Finite negative EUR cash amounts are valid debit balances and reduce NAV; they do not
 invalidate held-position quotes. With positive NAV, negative cash has a negative NAV

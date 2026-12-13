@@ -24,8 +24,8 @@ scoring changes are out of scope here.
   `average_purchase_price`. Price values can include a unit and `price_datetime`.
 - Virtual depot snapshots include `current_cash`. Real-depot capital is already calculated
   by `/quant-systems/depot-capital/{depot_id}` as marked position values plus the newest
-  balance for each of Girokonto, Tagesgeld PLUS-Konto, and Verrechnungskonto. This capital
-  estimate remains separate from the spendable cash used for account-backed sizing.
+  balance for Verrechnungskonto and, when present, Girokonto and Tagesgeld PLUS-Konto.
+  This capital estimate remains separate from the spendable cash used for account-backed sizing.
 - The Quant System's configured `capital_eur` remains stored for reference; account-backed
   sizing and Risk use NAV/cash from the current depot snapshot.
 - Monitoring fetches a FinHub warrant snapshot and retains bid, ask, `market_data.prev_close`,
@@ -88,10 +88,13 @@ scoring changes are out of scope here.
   depots it uses the newest EUR `balance` for Girokonto and Tagesgeld PLUS-Konto and the newest
   EUR `available_cash_amount` for Verrechnungskonto, so same-day SELL/BUY proceeds and costs
   affect spendable funds. Select records per account type; unchanged values remain valid even
-  when their `recorded_at` timestamps are older than other account records.
+  when their `recorded_at` timestamps are older than other account records. Verrechnungskonto
+  is required; the other two are optional but must be valid when present. Optional accounts
+  without balance records are treated as absent, including when a balance has not been imported.
 - Finite negative EUR balances and available-cash amounts are valid debit balances. They
-  reduce aggregate cash and NAV rather than making valuation incomplete. Missing or invalid
-  cash still prevents complete NAV, but does not imply held-position quotes are invalid.
+  reduce aggregate cash and NAV rather than making valuation incomplete. Missing required or
+  invalid recorded cash still prevents complete NAV, but does not imply held-position quotes
+  are invalid.
   Negative opening cash reduces the BUY budget; BUY sizing requires positive funds after
   including expected net sale proceeds and reserving costs.
 - Use one shared `max_positions` setting as the intended portfolio breadth and slot limit.

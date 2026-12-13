@@ -17,6 +17,7 @@ def sum_latest_cash_balances_eur(
 
     The caller supplies records sorted by recorded_at descending. A balance can be old
     when unchanged, so freshness is determined per account type by record ordering, not age.
+    Verrechnungskonto is required; Girokonto and Tagesgeld PLUS-Konto are optional.
     Use available cash for Verrechnungskonto when calculating spendable funds.
     """
     latest_by_type: dict[str, dict[str, Any]] = {}
@@ -33,7 +34,8 @@ def sum_latest_cash_balances_eur(
     for normalized_type, display_name in _CASH_ACCOUNT_TYPES.items():
         record = latest_by_type.get(normalized_type)
         if record is None:
-            errors.append(f"Missing cash balance for {display_name}")
+            if normalized_type == "verrechnungskonto":
+                errors.append(f"Missing cash balance for {display_name}")
             continue
         use_available_cash = (
             use_available_cash_for_verrechnungskonto

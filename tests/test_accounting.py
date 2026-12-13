@@ -45,16 +45,49 @@ def test_sum_latest_eur_available_cash_for_verrechnungskonto():
     assert errors == []
 
 
-def test_sum_latest_eur_cash_requires_each_account_type():
+@pytest.mark.parametrize("use_available_cash", [False, True])
+@pytest.mark.parametrize("optional_types", [(), ("Girokonto",), ("Tagesgeld PLUS-Konto",)])
+def test_sum_latest_eur_cash_accepts_absent_optional_accounts(use_available_cash, optional_types):
+    balances = [
+        {
+            "account_type": "Verrechnungskonto",
+            "balance": {"value": "100.00", "unit": "EUR"},
+            "available_cash_amount": {"value": "90.00", "unit": "EUR"},
+        },
+        *[
+            {"account_type": account_type, "balance": {"value": "5.00", "unit": "EUR"}}
+            for account_type in optional_types
+        ],
+    ]
+
+    total, errors = sum_latest_cash_balances_eur(
+        balances, use_available_cash_for_verrechnungskonto=use_available_cash,
+    )
+
+    assert total == Decimal("90.00" if use_available_cash else "100.00") + 5 * len(optional_types)
+    assert errors == []
+
+
+def test_sum_latest_eur_cash_requires_verrechnungskonto():
     total, errors = sum_latest_cash_balances_eur([
-        {"account_type": "Verrechnungskonto", "balance": {"value": "101865.98", "unit": "EUR"}},
+        {"account_type": "Girokonto", "balance": {"value": "100.00", "unit": "EUR"}},
     ])
 
     assert total is None
-    assert errors == [
-        "Missing cash balance for Giro-Konto",
-        "Missing cash balance for Tagesgeld PLUS-Konto",
-    ]
+    assert errors == ["Missing cash balance for Verrechnungskonto"]
+
+
+@pytest.mark.parametrize("account_type", ["Girokonto", "Tagesgeld PLUS-Konto"])
+@pytest.mark.parametrize("balance", [{"value": "bad", "unit": "EUR"}, {"value": "5", "unit": "USD"}])
+def test_sum_latest_eur_cash_rejects_invalid_optional_account_balance(account_type, balance):
+    total, errors = sum_latest_cash_balances_eur([
+        {"account_type": "Verrechnungskonto", "balance": {"value": "100", "unit": "EUR"}},
+        {"account_type": account_type, "balance": balance},
+    ])
+
+    assert total is None
+    assert len(errors) == 1
+    assert "Cash amount for" in errors[0]
 
 
 @pytest.mark.parametrize("use_available_cash", [False, True])

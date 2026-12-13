@@ -13,7 +13,9 @@ remain represented separately as `Position.quantity`.
 - Current held warrant positions from the linked real or virtual depot.
 - Real-depot free cash uses the newest EUR balance for Girokonto and Tagesgeld PLUS-Konto,
   and the newest EUR available cash amount for Verrechnungskonto. Account records are selected
-  per type because unchanged values may not receive a new timestamp.
+  per type because unchanged values may not receive a new timestamp. Verrechnungskonto is
+  required; Girokonto and Tagesgeld PLUS-Konto are optional but must be valid when present.
+  An optional account with no balance record is treated as absent.
 - `PortfolioAccountSnapshot` with current EUR cash, held positions' EUR bid values, quote
   timestamps, underlying ISINs/symbols, sectors, and valuation issues.
 - Confirmed roll replacements and incumbent ISINs from Warrant Selection.

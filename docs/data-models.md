@@ -504,7 +504,10 @@ Output of `TradeExecutionAgent`. Final pipeline output.
 - Current holdings are always read from the latest snapshot per depot (`max(recorded_at)`).
 - Real-depot free cash uses the newest EUR `balance` for `Girokonto` and
   `Tagesgeld PLUS-Konto`, and the newest EUR `available_cash_amount` for `Verrechnungskonto`,
-  selected by `account_type`.
+  selected by `account_type`. Verrechnungskonto is required; the other two are optional
+  but must have valid balances when present. Optional accounts without balance records are
+  treated as absent, so a missing record cannot be distinguished from an account that
+  has not been imported.
   Unchanged balances may have older `recorded_at` values and remain valid until superseded.
 
 ### `Execution` document (`executions` collection)

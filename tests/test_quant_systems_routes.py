@@ -116,7 +116,8 @@ async def test_warrant_price_chart_rejects_unknown_range():
 
 
 @pytest.mark.asyncio
-async def test_depot_capital_converts_string_amount_values(monkeypatch):
+@pytest.mark.parametrize("include_optional_accounts", [False, True])
+async def test_depot_capital_converts_string_amount_values(monkeypatch, include_optional_accounts):
     from app.routes import quant_systems as quant_systems_module
 
     class FakeDepotSnapshots:
@@ -134,11 +135,15 @@ async def test_depot_capital_converts_string_amount_values(monkeypatch):
             return self
 
         async def to_list(self, length=None):
-            return [
+            records = [
                 {"account_type": "Verrechnungskonto", "balance": {"value": "101865.98", "unit": "EUR"}},
-                {"account_type": "Tagesgeld PLUS-Konto", "balance": {"value": "0.03", "unit": "EUR"}},
-                {"account_type": "Girokonto", "balance": {"value": "106.03", "unit": "EUR"}},
             ]
+            if include_optional_accounts:
+                records.extend([
+                    {"account_type": "Tagesgeld PLUS-Konto", "balance": {"value": "0.03", "unit": "EUR"}},
+                    {"account_type": "Girokonto", "balance": {"value": "106.03", "unit": "EUR"}},
+                ])
+            return records
 
     class FakeAccountBalances:
         def find(self, _query: dict, _projection: dict):
@@ -158,7 +163,7 @@ async def test_depot_capital_converts_string_amount_values(monkeypatch):
 
     assert response.status_code == 200
     assert response.body
-    assert b"102072.29" in response.body
+    assert (b"102072.29" if include_optional_accounts else b"101966.23") in response.body
 
 
 @pytest.mark.asyncio

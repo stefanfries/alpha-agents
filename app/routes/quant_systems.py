@@ -161,8 +161,9 @@ async def depot_capital(depot_id: str) -> JSONResponse:
     """Return estimated capital (EUR) for a real depot.
 
     Capital = sum(position.current_value) plus the latest balance per supported cash account
-    type (Girokonto, Tagesgeld PLUS-Konto, Verrechnungskonto). Balances can be old when
-    unchanged, so choose newest-per-type rather than applying quote-age validation.
+    type. Verrechnungskonto is required; Girokonto and Tagesgeld PLUS-Konto are optional.
+    Balances can be old when unchanged, so choose newest-per-type rather than applying
+    quote-age validation.
     """
     db = finance_db()
 

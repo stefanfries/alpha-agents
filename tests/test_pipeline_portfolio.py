@@ -479,6 +479,7 @@ async def test_portfolio_account_snapshot_values_virtual_holding_at_fresh_bid(mo
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("include_optional_accounts", [False, True])
 @pytest.mark.parametrize(
     "cash_value, other_cash, bid, expected_cash, expected_nav, expected_errors",
     [
@@ -502,7 +503,7 @@ async def test_portfolio_account_snapshot_values_virtual_holding_at_fresh_bid(mo
     ],
 )
 async def test_portfolio_account_snapshot_uses_latest_real_eur_cash(
-    monkeypatch, cash_value, other_cash, bid, expected_cash, expected_nav, expected_errors,
+    monkeypatch, include_optional_accounts, cash_value, other_cash, bid, expected_cash, expected_nav, expected_errors,
 ):
     import app.orchestrator as orchestrator_module
     from app.orchestrator import Pipeline
@@ -520,15 +521,19 @@ async def test_portfolio_account_snapshot_uses_latest_real_eur_cash(
             return self
 
         async def to_list(self, length=None):
-            return [
+            records = [
                 {
                     "account_type": "Verrechnungskonto",
                     "balance": {"value": "101865.98", "unit": "EUR"},
                     "available_cash_amount": {"value": cash_value, "unit": "EUR"},
                 },
-                {"account_type": "Tagesgeld PLUS-Konto", "balance": {"value": "0.00", "unit": "EUR"}},
-                {"account_type": "Girokonto", "balance": {"value": other_cash, "unit": "EUR"}},
             ]
+            if include_optional_accounts:
+                records.extend([
+                    {"account_type": "Tagesgeld PLUS-Konto", "balance": {"value": "0.00", "unit": "EUR"}},
+                    {"account_type": "Girokonto", "balance": {"value": other_cash, "unit": "EUR"}},
+                ])
+            return records
 
     class FakeAccountBalances:
         def find(self, _query: dict, _projection: dict):
@@ -562,8 +567,9 @@ async def test_portfolio_account_snapshot_uses_latest_real_eur_cash(
     )
 
     assert snapshot.source == "real"
-    assert snapshot.available_cash_eur == (Decimal(expected_cash) if expected_cash is not None else None)
-    assert snapshot.nav_eur == (Decimal(expected_nav) if expected_nav is not None else None)
+    adjustment = Decimal("0") if include_optional_accounts else Decimal(other_cash)
+    assert snapshot.available_cash_eur == (Decimal(expected_cash) - adjustment if expected_cash is not None else None)
+    assert snapshot.nav_eur == (Decimal(expected_nav) - adjustment if expected_nav is not None else None)
     assert snapshot.valuation_errors == expected_errors
 
 

@@ -65,7 +65,7 @@ Wizard form with the following fields (in order):
 
 Index labels are centralized in the backend route (`app/routes/quant_systems.py`) via a single value->label mapping and reused by New/Edit/List views.
 
-**Depot capital auto-calculation**: selecting a real depot triggers `GET /quant-systems/depot-capital/{depot_id}` via JavaScript `fetch()`. The endpoint returns `{"capital_eur": <total>}` where total = sum of position `current_value` fields from the latest `finance.depot_snapshots` plus the newest EUR balance for each of Girokonto, Tagesgeld PLUS-Konto, and Verrechnungskonto (joined by `account_name` and selected by `account_type`). Unchanged account balances may have older timestamps. The result is populated into the capital input with a "(auto-calculated from depot)" hint; the value remains editable.
+**Depot capital auto-calculation**: selecting a real depot triggers `GET /quant-systems/depot-capital/{depot_id}` via JavaScript `fetch()`. The endpoint returns `{"capital_eur": <total>}` where total = sum of position `current_value` fields from the latest `finance.depot_snapshots` plus the newest EUR balance for Verrechnungskonto and, when present, Girokonto and Tagesgeld PLUS-Konto (joined by `account_name` and selected by `account_type`). Verrechnungskonto is required; optional accounts without balance records are treated as absent, but their recorded balances must be valid. Unchanged account balances may have older timestamps. The result is populated into the capital input with a "(auto-calculated from depot)" hint; the value remains editable.
 
 A virtual depot can be created inline via HTMX without leaving the form.
 
