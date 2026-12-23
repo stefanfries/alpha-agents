@@ -36,6 +36,8 @@ class PortfolioConstructionAgent(Agent[SelectionResult, PortfolioProposal]):
         max_positions: int = 15,
         slippage_bps: float | None = None,
         planned_metadata_by_isin: dict[str, dict[str, Any]] | None = None,
+        pending_buy_isins: set[str] | None = None,
+        use_planned_sale_proceeds: bool = True,
     ) -> None:
         self._capital = capital_eur
         self._holdings = {p.ticker.isin for p in (current_holdings or []) if p.ticker.isin}
@@ -49,6 +51,8 @@ class PortfolioConstructionAgent(Agent[SelectionResult, PortfolioProposal]):
         self._max_positions = max_positions
         self._slippage_bps = slippage_bps
         self._planned_metadata = planned_metadata_by_isin or {}
+        self._pending_buy_isins = pending_buy_isins or set()
+        self._use_planned_sale_proceeds = use_planned_sale_proceeds
 
     @staticmethod
     def _buy_price_eur(metadata: dict[str, Any]) -> Decimal | None:
@@ -141,18 +145,24 @@ class PortfolioConstructionAgent(Agent[SelectionResult, PortfolioProposal]):
             replacement for replacement in self._roll_replacements
             if self._roll_incumbent_isins.get(replacement.underlying.symbol) in self._holding_positions
         ]
+        if not self._use_planned_sale_proceeds:
+            for replacement in valid_rolls:
+                incumbent_isin = self._roll_incumbent_isins[replacement.underlying.symbol]
+                close_positions.append(self._holding_positions[incumbent_isin])
+            valid_rolls = []
         new_tickers = [
             ticker for ticker in input.selected
             if ticker.isin not in self._holdings
         ]
         free_slots = max(
             0,
-            self._max_positions - len(self._holding_positions) + len(close_positions),
+            self._max_positions - len(self._holding_positions) - len(self._pending_buy_isins - self._holdings)
+            + (len(close_positions) if self._use_planned_sale_proceeds else 0),
         )
         new_tickers = new_tickers[:free_slots]
         buy_count = len(new_tickers) + len(valid_rolls)
         buy_slots = free_slots + len(valid_rolls)
-        sell_positions = close_positions + [
+        sell_positions = (close_positions if self._use_planned_sale_proceeds else []) + [
             self._holding_positions[self._roll_incumbent_isins[item.underlying.symbol]]
             for item in valid_rolls
         ]

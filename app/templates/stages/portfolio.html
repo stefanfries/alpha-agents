@@ -25,6 +25,9 @@
       {% if r.sizing_blocked_reason %}
         <div class="alert alert-warning flex-shrink-0 mb-2">{{ r.sizing_blocked_reason }}</div>
       {% endif %}
+      {% for warning in r.warnings | default([]) %}
+        <div class="alert alert-warning flex-shrink-0 mb-2">{{ warning }}</div>
+      {% endfor %}
       {% if r.account_snapshot %}
         <div class="flex-shrink-0 d-flex flex-wrap gap-3 small text-muted mb-2">
           <span>NAV: <strong class="text-body">{{ r.account_snapshot.nav_eur | eur if r.account_snapshot.nav_eur is not none else "unavailable" }}</strong></span>

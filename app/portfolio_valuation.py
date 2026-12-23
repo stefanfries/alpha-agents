@@ -11,6 +11,7 @@ def build_portfolio_account_snapshot(
     *,
     source: Literal["real", "virtual"],
     cash_eur: Decimal | None,
+    total_cash_eur: Decimal | None,
     holdings: list[Position],
     underlying_map: dict[str, str],
     warrant_quotes: dict[str, WarrantSnapshot],
@@ -57,12 +58,13 @@ def build_portfolio_account_snapshot(
         ))
 
     all_quotes_valid = all(item.market_value_eur is not None for item in valued_holdings)
-    nav_eur = cash_eur + total_position_value if cash_eur is not None and all_quotes_valid else None
+    nav_eur = total_cash_eur + total_position_value if total_cash_eur is not None and all_quotes_valid else None
     if not all_quotes_valid:
         errors.append("NAV is incomplete because one or more held-position quotes are invalid")
 
     return PortfolioAccountSnapshot(
         source=source,
+        total_cash_eur=total_cash_eur,
         available_cash_eur=cash_eur,
         holdings=valued_holdings,
         nav_eur=nav_eur,

@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from app.models.market import OHLCV, Order, Position, Ticker
+from app.order_sync import OrderSyncState
 
 
 class MarketRegime(BaseModel):
@@ -188,7 +189,12 @@ class MonitoringResult(BaseModel):
     excluded_symbols: list[str]      # already held (kept or selling) → blocked from entry
     market_gate: MarketGate | None = None
     nav_eur: Decimal | None = None
+    total_cash_eur: Decimal | None = None
     available_cash_eur: Decimal | None = None
+    unavailable_cash_eur: Decimal | None = None
+    order_sync: OrderSyncState | None = None
+    order_sync_error: str | None = None
+    order_sync_required: bool = False
     valuation_errors: list[str] = Field(default_factory=list)
     # Metadata for warrant selection integration
     keep_existing_isins: list[str] = Field(default_factory=list)  # ISINs where replacement was worse
@@ -233,11 +239,14 @@ class PortfolioHoldingValue(BaseModel):
 
 class PortfolioAccountSnapshot(BaseModel):
     source: Literal["real", "virtual"]
+    total_cash_eur: Decimal | None = None
     available_cash_eur: Decimal | None = None
     holdings: list[PortfolioHoldingValue] = Field(default_factory=list)
     nav_eur: Decimal | None = None
     recorded_at_utc: datetime | None = None
     valuation_errors: list[str] = Field(default_factory=list)
+    order_sync_run_id: str | None = None
+    pending_buy_isins: list[str] = Field(default_factory=list)
 
 
 class PortfolioProposal(BaseModel):
@@ -252,6 +261,7 @@ class PortfolioProposal(BaseModel):
     expected_net_sell_proceeds_eur: Decimal | None = None
     cost_reserve_eur: Decimal | None = None
     sizing_blocked_reason: str | None = None
+    warnings: list[str] = Field(default_factory=list)
 
 
 class RiskAssessment(BaseModel):
@@ -267,3 +277,4 @@ class RiskAssessment(BaseModel):
 class ExecutionPlan(BaseModel):
     orders: list[Order]
     skipped: list[PlannedPosition]
+    warnings: list[str] = Field(default_factory=list)

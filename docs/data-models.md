@@ -377,12 +377,17 @@ Output of `MonitoringAgent`. Consumed by `WarrantSelectionAgent` (entry candidat
 | `positions_to_keep` | `list[PositionReview]` | Incumbent positions with no exit trigger and/or degraded-but-not-roll-eligible positions |
 | `positions_to_roll` | `list[PositionReview]` | Degraded warrants classified as roll candidates (replacement selection occurs downstream) |
 | `entry_candidates` | `list[Ticker]` | Eligible screening candidates in rank order; empty when the market gate is blocked. Not capped to `free_positions` — warrant selection enforces the slot cap (`max_selected`) with backfill |
-| `free_positions` | `int` | `max_positions − len(current_holdings) + len(positions_to_sell)` (`Free now`, including confirmed sells) |
+| `free_positions` | `int` | Free slots; virtual depots include planned sells, real depots count distinct open BUYs and retain planned sells |
 | `excluded_symbols` | `list[str]` | Held or recently sold underlying symbols blocked from entry in this run |
 | `market_gate` | `MarketGate \| None` | Screening gate decision and reasons; `None` for older results |
 | `reentry_blocked_symbols` | `set[str]` | Recent virtual-depot SELL underlyings blocked for the configured prevention window |
 | `nav_eur` | `Decimal \| None` | Total NAV from current EUR cash plus fresh held-warrant bid values; absent if incomplete |
+| `total_cash_eur` | `Decimal \| None` | Total booked EUR cash used for NAV |
 | `available_cash_eur` | `Decimal \| None` | Current free EUR cash |
+| `unavailable_cash_eur` | `Decimal \| None` | Difference between total and available cash |
+| `order_sync` | `OrderSyncState \| None` | Validated real-depot order sync and active orders |
+| `order_sync_error` | `str \| None` | Reason the active order book cannot be used |
+| `order_sync_required` | `bool` | Whether the linked depot requires broker order validation |
 | `valuation_errors` | `list[str]` | Missing or invalid cash/quote valuation details shown in Monitoring |
 
 The monitoring UI derives its compact `Previous day` and `Since buy` EUR summaries
@@ -447,11 +452,14 @@ treated as zero.
 | Field | Type | Description |
 | ----- | ---- | ----------- |
 | `source` | `Literal["real", "virtual"]` | Depot source |
+| `total_cash_eur` | `Decimal \| None` | Booked cash used in NAV |
 | `available_cash_eur` | `Decimal \| None` | Current available cash in EUR |
 | `holdings` | `list[PortfolioHoldingValue]` | Current held positions with marks and underlying metadata |
 | `nav_eur` | `Decimal \| None` | Cash plus held-position bid values; absent if incomplete |
 | `recorded_at_utc` | `datetime \| None` | Snapshot assembly time |
 | `valuation_errors` | `list[str]` | Missing/invalid account valuation data |
+| `order_sync_run_id` | `str \| None` | Confirmed broker run used for real-depot sizing |
+| `pending_buy_isins` | `list[str]` | Distinct pending BUY warrants not already held |
 
 `PortfolioHoldingValue` includes the held `Position`, canonical `underlying_isin`, optional
 `underlying_symbol`, `underlying_name` and `sector`, `bid_price_eur`, `market_value_eur`,
@@ -509,6 +517,9 @@ Output of `TradeExecutionAgent`. Final pipeline output.
   treated as absent, so a missing record cannot be distinguished from an account that
   has not been imported.
   Unchanged balances may have older `recorded_at` values and remain valid until superseded.
+- Total cash uses the newest EUR `balance` for each of the same accounts. NAV uses total
+  cash plus valued holdings, whereas BUY sizing uses free cash. Old persisted Monitoring
+  results lack total cash and retain their original NAV.
 
 ### `Execution` document (`executions` collection)
 

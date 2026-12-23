@@ -71,7 +71,7 @@ class RiskAgent(Agent[PortfolioProposal, RiskAssessment]):
 
         for holding in snapshot.holdings:
             isin = holding.position.ticker.isin or holding.position.ticker.symbol
-            if isin in closing_isins:
+            if isin in closing_isins and snapshot.source != "real":
                 continue
             value = holding.market_value_eur or Decimal("0")
             if value > position_limit:
@@ -134,7 +134,12 @@ class RiskAgent(Agent[PortfolioProposal, RiskAssessment]):
             sector_exposure = trial_exposure
             approved_rolls.append(roll)
 
-        active_position_count = len(snapshot.holdings) - len(closing_isins)
+        held_isins = {holding.position.ticker.isin for holding in snapshot.holdings}
+        active_position_count = len(snapshot.holdings)
+        if snapshot.source == "real":
+            active_position_count += len(set(snapshot.pending_buy_isins) - held_isins)
+        else:
+            active_position_count -= len(closing_isins)
         free_slots = max(0, self._max_positions - active_position_count)
 
         for position in input.positions:

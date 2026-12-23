@@ -1,6 +1,9 @@
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
+from pymongo import ReadPreference
+from pymongo.read_concern import ReadConcern
+
 from app.db import (
     finance_db,
     quant_systems_collection,
@@ -14,6 +17,8 @@ from app.depot_positions import (
     positions_from_snapshot,
 )
 from app.models.market import Position
+from app.order_sync import OrderSyncState, OrderSyncUnavailable, read_order_sync, resolve_order_underlyings
+from app.tools.finhub import FinHubTool
 
 
 async def _linked_depot(run: dict) -> dict[str, Any] | None:
@@ -43,6 +48,31 @@ async def fetch_holdings(run: dict) -> list[Position]:
     if not snapshot:
         return []
     return positions_from_snapshot(snapshot)
+
+
+async def fetch_order_sync(run: dict) -> OrderSyncState:
+    qs = await _linked_depot(run)
+    if not qs or qs.get("depot_type") != "real":
+        raise OrderSyncUnavailable("A real depot must be linked before checking orders")
+    db = finance_db().with_options(
+        read_preference=ReadPreference.PRIMARY,
+        read_concern=ReadConcern("majority"),
+    )
+    depot = await db["depot_snapshots"].find_one(
+        {"depot_id": qs["depot_id"]}, sort=[("recorded_at", -1)],
+    )
+    account_name = (depot or {}).get("account_name")
+    if not isinstance(account_name, str) or not account_name:
+        raise OrderSyncUnavailable("The linked depot has no configured account key")
+    state = await read_order_sync(db, account_name, qs["depot_id"])
+    if state.orders:
+        original_state = state
+        async with FinHubTool() as finhub:
+            state = await resolve_order_underlyings(state, finhub)
+        latest = await read_order_sync(db, account_name, qs["depot_id"])
+        if latest != original_state:
+            raise OrderSyncUnavailable("Order sync changed while resolving instruments")
+    return state
 
 
 async def fetch_held_since(run: dict) -> dict[str, date]:

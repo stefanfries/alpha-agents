@@ -48,10 +48,12 @@ class MonitoringResult(BaseModel):
     positions_to_keep: list[PositionReview]  # HOLD decisions
     positions_to_roll: list[PositionReview]  # ROLL candidates (classification only)
     entry_candidates: list[Ticker]           # all eligible screening candidates (NOT capped to free_positions)
-    free_positions: int                      # max_positions − len(current_holdings) + confirmed sells
+    free_positions: int                      # free slots; real depots also count open BUYs
     excluded_symbols: list[str]              # held or recently sold underlyings (blocked from entry)
     nav_eur: Decimal | None                  # total NAV from current cash + fresh warrant bids
+    total_cash_eur: Decimal | None            # booked EUR cash
     available_cash_eur: Decimal | None        # current free EUR cash
+    unavailable_cash_eur: Decimal | None      # total cash minus free cash
     valuation_errors: list[str]               # quote/cash issues displayed in the Monitoring UI
     # Metadata for warrant selection integration:
     reentry_blocked_symbols: set[str]        # recent virtual-depot SELL underlyings
@@ -62,8 +64,10 @@ Tagesgeld PLUS-Konto, and the newest EUR `available_cash_amount` for Verrechnung
 which reflects same-day BUY/SELL proceeds and costs.
 Girokonto and Tagesgeld PLUS-Konto are optional; when present, their balances must be valid.
 Verrechnungskonto is required. An optional account with no balance record is treated as absent.
-NAV adds this same cash amount to held-position value. Virtual depots use the latest
-`current_cash` snapshot.
+NAV adds total booked cash, including amounts unavailable for new orders, to held-position
+value. Free cash remains the basis for BUY sizing. Virtual depots use the latest
+`current_cash` snapshot for both values. Older Monitoring results do not contain total cash;
+their saved NAV may exclude reserved cash and the UI prompts the user to restart Monitoring.
 
 Finite negative EUR cash amounts are valid debit balances and reduce NAV; they do not
 invalidate held-position quotes. With positive NAV, negative cash has a negative NAV
@@ -84,7 +88,7 @@ plus expected net sale proceeds after costs.
 
 ### UI Performance Summary
 
-The `Held positions` card shows the held value (`nav_eur - available_cash_eur`) prominently,
+The `Held positions` card shows the held value (`nav_eur - total_cash_eur`) prominently,
 with its NAV share and two small signed EUR lines: `Previous day` and `Since buy`.
 These changes are derived by the template across all KEEP, SELL, and ROLL positions;
 they do not introduce new agent output fields or additional market-data requests.
@@ -178,11 +182,30 @@ independent.
 
 - **Max positions resolution**: `max_positions` is first resolved from execution `config_overrides.portfolio.max_positions` (if set); otherwise defaults to global `settings.portfolio.max_positions`. This allows per-execution tuning.
 - `free_positions = max(0, max_positions − len(current_holdings) + len(positions_to_sell))`
-  - When `current_holdings` is empty, `free_positions = max_positions` (full capacity available)
+  - This formula applies to virtual depots; real depots do not count planned SELLs as free slots.
   - Note: Holdings with quantity ≤ 0 are excluded from the count by `_fetch_holdings()`
-- Confirmed SELL positions free slots within the same run. ROLL positions do not, because they remain occupied until replacement selection succeeds.
+- Virtual-depot confirmed SELL positions free slots within the same run. ROLL positions do not.
+- For real depots, distinct open BUY warrant ISINs consume slots, except where that warrant
+  is already held. Split orders for one warrant occupy one slot. An active order blocks
+  entry for its underlying; an order that cannot be verified as a warrant with a resolved
+  underlying blocks all new BUY proposals.
 - `excluded_symbols` = all held underlying symbols (kept + selling).
 - `entry_candidates` = `[t for t in candidates if t.symbol not in excluded_symbols]` — **not** capped to `free_positions`. The full eligible pool (screening rank order) is passed downstream so warrant selection can fill up to `free_positions` slots and let lower-ranked underlyings backfill slots where no warrant exists. The `free_positions` count is carried as metadata and enforced in the warrant selection stage (`max_selected`).
+
+### Real-depot order sync
+
+Monitoring reads the latest account attempt and active-order snapshot for every discovered
+depot from the MongoDB primary and displays the linked depot's sync times and fill status.
+A `partial` account attempt caused by incomplete fills can still establish an active order
+book; fill history remains unavailable. No older successful attempt is substituted for a
+missing, failed, interrupted or ambiguous latest attempt. This integration does not analyze
+fills or submit orders.
+
+MongoDB cannot prove a later sync did not fail before recording an attempt. Before confirming
+the displayed run, the operator must check relevant GitHub Actions and local runs and MongoDB
+availability; if the outcome is uncertain, do not confirm. Trigger a new sync after order
+changes. No automatic snapshot-age limit is imposed, and balances, positions and order
+books are not atomic. Risk and Execution recheck the confirmed run.
 
 ### Asymmetric entry / exit logic
 

@@ -2,6 +2,34 @@
 import pytest
 
 
+@pytest.mark.asyncio
+async def test_monitoring_approval_records_confirmation_for_displayed_sync(monkeypatch):
+    from app.routes import pipeline as pipeline_module
+
+    class FakeCollection:
+        async def find_one(self, selector, projection):
+            return {"stages": {"monitoring": {"result": {
+                "order_sync_required": True, "order_sync": {"run_id": "run-1"},
+            }}}}
+
+        async def update_one(self, selector, update):
+            self.update = update
+
+    class FakePipeline:
+        async def run_stage(self, execution_id, stage):
+            return None
+
+    collection = FakeCollection()
+    monkeypatch.setattr(pipeline_module, "executions_collection", lambda: collection)
+    monkeypatch.setattr(pipeline_module, "get_pipeline", lambda: FakePipeline())
+    monkeypatch.setattr(pipeline_module, "_fire", lambda coro: coro.close())
+    await pipeline_module.approve_stage("qs1", "exec1", "monitoring", confirm_order_sync=True)
+    assert collection.update["$set"]["order_sync_confirmed_run_id"] == "run-1"
+
+    await pipeline_module.approve_stage("qs1", "exec1", "monitoring", confirm_order_sync=False)
+    assert collection.update["$set"]["order_sync_confirmed_run_id"] is None
+
+
 
 @pytest.mark.asyncio
 async def test_restart_stage_persists_screening_policy_form_values(monkeypatch):

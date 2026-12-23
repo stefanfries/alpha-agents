@@ -5,6 +5,9 @@ from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
 
+import httpx
+from pymongo.errors import PyMongoError
+
 from app import warrant_availability
 from app.accounting import sum_latest_cash_balances_eur
 from app.agents.execution import TradeExecutionAgent
@@ -27,6 +30,7 @@ from app.db import (
 from app.depot_data import (
     fetch_held_since,
     fetch_holdings,
+    fetch_order_sync,
     fetch_reentry_blocked_symbols,
 )
 from app.models.market import Position, Ticker
@@ -43,6 +47,7 @@ from app.models.signals import (
     UniverseResult,
     WarrantSelectionResult,
 )
+from app.order_sync import OrderSyncState, OrderSyncUnavailable, pending_buy_isins
 from app.policies.screening_ranking import build_screening_ranks
 from app.policies.trend_detection import TrendDetectionPolicyConfig
 from app.portfolio_valuation import build_portfolio_account_snapshot
@@ -370,7 +375,7 @@ class Pipeline:
                 warrant_quotes={},
             )
             free = max_positions
-            return MonitoringResult(
+            result = MonitoringResult(
                 positions_to_sell=[],
                 positions_to_keep=[],
                 positions_to_roll=[],
@@ -379,9 +384,16 @@ class Pipeline:
                 excluded_symbols=[],
                 market_gate=market_gate,
                 nav_eur=account_snapshot.nav_eur,
+                total_cash_eur=account_snapshot.total_cash_eur,
                 available_cash_eur=account_snapshot.available_cash_eur,
+                unavailable_cash_eur=(
+                    account_snapshot.total_cash_eur - account_snapshot.available_cash_eur
+                    if account_snapshot.total_cash_eur is not None and account_snapshot.available_cash_eur is not None
+                    else None
+                ),
                 valuation_errors=account_snapshot.valuation_errors,
             )
+            return await self._monitoring_order_sync(run, result, current_holdings, account_snapshot.source, max_positions)
 
         warrant_underlying_map = await self._fetch_warrant_underlying_map(run, current_holdings)
         if screening_symbols:
@@ -451,10 +463,58 @@ class Pipeline:
         result.keep_existing_isins = []
         result.roll_underlyings = sorted({p.underlying_symbol for p in result.positions_to_roll if p.underlying_symbol})
         result.roll_keep_underlyings = []
-        return result.model_copy(update={
+        result = result.model_copy(update={
             "nav_eur": account_snapshot.nav_eur,
+            "total_cash_eur": account_snapshot.total_cash_eur,
             "available_cash_eur": account_snapshot.available_cash_eur,
+            "unavailable_cash_eur": (
+                account_snapshot.total_cash_eur - account_snapshot.available_cash_eur
+                if account_snapshot.total_cash_eur is not None and account_snapshot.available_cash_eur is not None
+                else None
+            ),
             "valuation_errors": account_snapshot.valuation_errors,
+        })
+        return await self._monitoring_order_sync(run, result, current_holdings, account_snapshot.source, max_positions)
+
+    @staticmethod
+    async def _read_order_sync(run: dict) -> tuple[OrderSyncState | None, str | None]:
+        try:
+            return await fetch_order_sync(run), None
+        except (OrderSyncUnavailable, PyMongoError, httpx.HTTPError) as exc:
+            logger.warning("Cannot verify broker order sync: %s", exc)
+            return None, f"Cannot verify broker order sync: {exc}"
+
+    async def _monitoring_order_sync(
+        self, run: dict, result: MonitoringResult, holdings: list[Position],
+        source: str, max_positions: int,
+    ) -> MonitoringResult:
+        if source != "real":
+            return result
+        if any(not holding.ticker.isin for holding in holdings):
+            return result.model_copy(update={
+                "order_sync_required": True,
+                "order_sync_error": "A held position lacks an ISIN; BUY proposals are blocked",
+                "entry_candidates": [], "free_positions": 0,
+            })
+        state, error = await self._read_order_sync(run)
+        if state is None:
+            return result.model_copy(update={
+                "order_sync_required": True, "order_sync_error": error,
+                "entry_candidates": [], "free_positions": 0,
+            })
+        pending = pending_buy_isins(state, holdings)
+        blocked = {order.underlying_isin for order in state.orders}
+        candidates = [
+            ticker for ticker in result.entry_candidates
+            if ticker.isin and ticker.isin not in blocked
+        ] if blocked else result.entry_candidates
+        excluded = set(result.excluded_symbols) | {
+            ticker.symbol for ticker in result.entry_candidates if ticker not in candidates
+        }
+        return result.model_copy(update={
+            "order_sync_required": True, "order_sync": state,
+            "free_positions": max(0, max_positions - len(holdings) - len(pending)),
+            "excluded_symbols": sorted(excluded), "entry_candidates": candidates,
         })
 
     @staticmethod
@@ -568,6 +628,41 @@ class Pipeline:
             underlying_isins_by_symbol,
             underlying_names_by_symbol,
         )
+        order_state: OrderSyncState | None = None
+        order_error: str | None = None
+        if account_snapshot.source == "real":
+            order_state, order_error = await self._read_order_sync(run)
+            if settings.portfolio.sizing_method != "equal":
+                order_error = "Only equal sizing supports real-depot open-order safeguards"
+                order_state = None
+            if order_state and order_state.run_id != run.get("order_sync_confirmed_run_id"):
+                order_error = "Confirm the current broker sync in Monitoring before generating BUY proposals"
+                order_state = None
+            if any(not holding.ticker.isin for holding in current_holdings):
+                order_error = "A held position lacks an ISIN; BUY proposals are blocked"
+                order_state = None
+            if any(not holding.underlying_isin for holding in account_snapshot.holdings):
+                order_error = "A held position has no verified underlying; BUY proposals are blocked"
+                order_state = None
+            if order_state is None and not order_error:
+                order_error = "Broker order sync is unavailable; BUY proposals are blocked"
+            if order_error:
+                account_snapshot.valuation_errors.append(order_error)
+            if order_state:
+                account_snapshot.order_sync_run_id = order_state.run_id
+                account_snapshot.pending_buy_isins = sorted(pending_buy_isins(order_state, current_holdings))
+                blocked_underlyings = {
+                    order.underlying_isin for order in order_state.orders
+                } | {holding.underlying_isin for holding in account_snapshot.holdings}
+                selected = [
+                    warrant for warrant in warrant_result.selected
+                    if warrant.underlying.isin and warrant.underlying.isin not in blocked_underlyings
+                ]
+                warrant_tickers = [
+                    Ticker(symbol=w.warrant_wkn or w.warrant_isin, isin=w.warrant_isin, name=w.underlying.name)
+                    for w in selected
+                ]
+                selection = SelectionResult(selected=warrant_tickers, scores=scores, rationale={})
         # Warrant ISINs that monitoring decided to keep — excluded from close_positions
         kept_warrant_isins: set[str] = set()
         monitoring_data = run.get("stages", {}).get("monitoring", {}).get("result")
@@ -575,7 +670,7 @@ class Pipeline:
             monitoring = MonitoringResult.model_validate(monitoring_data)
             kept_warrant_isins = {p.warrant_isin for p in monitoring.positions_to_keep if p.warrant_isin}
         portfolio_overrides = run.get("config_overrides", {}).get("portfolio", {})
-        return await PortfolioConstructionAgent(
+        proposal = await PortfolioConstructionAgent(
             capital_eur=run.get("capital_eur", settings.portfolio.capital_eur),
             current_holdings=current_holdings,
             sizing_method=settings.portfolio.sizing_method,
@@ -597,7 +692,31 @@ class Pipeline:
             roll_replacements=warrant_result.roll_selected,
             roll_incumbent_isins=roll_incumbent_isins,
             account_snapshot=account_snapshot,
+            pending_buy_isins=set(account_snapshot.pending_buy_isins),
+            use_planned_sale_proceeds=account_snapshot.source != "real",
         ).run(selection)
+        if account_snapshot.source == "real":
+            if order_state is None or account_snapshot.valuation_errors:
+                proposal.positions = []
+                proposal.new_positions = []
+                proposal.roll_trades = []
+                proposal.target_weights = {}
+                proposal.sizing_blocked_reason = order_error or "Account valuation is incomplete; BUY proposals are blocked"
+            else:
+                active_isins = {order.isin for order in order_state.orders}
+                if any(position.ticker.isin in active_isins for position in proposal.close_positions):
+                    proposal.close_positions = [
+                        position for position in proposal.close_positions
+                        if position.ticker.isin not in active_isins
+                    ]
+                    proposal.warnings.append(
+                        "A SELL proposal was suppressed because an order is already active for that warrant"
+                    )
+            if warrant_result.roll_selected:
+                proposal.warnings.append(
+                    "Real-depot rolls require the incumbent sale to complete before proposing the replacement BUY"
+                )
+        return proposal
 
     async def _fetch_portfolio_account_snapshot(
         self,
@@ -616,6 +735,7 @@ class Pipeline:
         source = (qs or {}).get("depot_type", "virtual")
         errors: list[str] = []
         cash_eur: Decimal | None = None
+        total_cash_eur: Decimal | None = None
 
         if not depot_id:
             errors.append("No depot is linked to this Quant System")
@@ -641,10 +761,14 @@ class Pipeline:
                         use_available_cash_for_verrechnungskonto=True,
                     )
                     errors.extend(cash_errors)
+                    total_cash_eur, total_cash_errors = sum_latest_cash_balances_eur(balance_records)
+                    errors.extend(total_cash_errors)
             else:
                 errors.append("No real-depot snapshot is available")
             if cash_eur is None:
                 errors.append("Current EUR cash balance is unavailable")
+            if total_cash_eur is None:
+                errors.append("Total EUR cash balance is unavailable")
         else:
             depot_snapshot = await virtual_depot_snapshots_collection().find_one(
                 {"depot_id": depot_id}, sort=[("recorded_at", -1)]
@@ -658,6 +782,7 @@ class Pipeline:
                     cash_eur = self._parse_eur_amount(starting_capital, assume_eur=True)
             if cash_eur is None:
                 errors.append("Current virtual-depot EUR cash is unavailable")
+            total_cash_eur = cash_eur
 
         if underlying_map is None:
             underlying_map = await self._fetch_warrant_underlying_map(run, holdings)
@@ -668,6 +793,7 @@ class Pipeline:
         return build_portfolio_account_snapshot(
             source=source,
             cash_eur=cash_eur,
+            total_cash_eur=total_cash_eur,
             holdings=holdings,
             underlying_map=underlying_map,
             warrant_quotes=warrant_quotes,
@@ -703,6 +829,15 @@ class Pipeline:
 
     async def _run_risk(self, run: dict) -> RiskAssessment:
         proposal = PortfolioProposal.model_validate(run["stages"]["portfolio"]["result"])
+        snapshot = proposal.account_snapshot
+        if snapshot and snapshot.source == "real":
+            state, error = await self._read_order_sync(run)
+            if (
+                state is None
+                or state.run_id != run.get("order_sync_confirmed_run_id")
+                or state.run_id != snapshot.order_sync_run_id
+            ):
+                snapshot.valuation_errors.append(error or "Broker order sync changed; restart Monitoring")
         risk_overrides = run.get("config_overrides", {}).get("risk", {})
         risk_config = settings.risk.model_dump() | risk_overrides
         return await RiskAgent(
@@ -714,11 +849,50 @@ class Pipeline:
 
     async def _run_execution(self, run: dict) -> ExecutionPlan:
         assessment = RiskAssessment.model_validate(run["stages"]["risk"]["result"])
-        return await TradeExecutionAgent(
+        snapshot_data = (run.get("stages", {}).get("portfolio", {}).get("result") or {}).get("account_snapshot") or {}
+        warnings: list[str] = []
+        if snapshot_data.get("source") not in {"real", "virtual"}:
+            warnings.append("Account source is unavailable; BUY orders are blocked")
+            assessment.approved_positions = []
+            assessment.approved_roll_trades = []
+        elif snapshot_data["source"] == "real":
+            state, error = await self._read_order_sync(run)
+            if (
+                state is None
+                or state.run_id != run.get("order_sync_confirmed_run_id")
+                or state.run_id != snapshot_data.get("order_sync_run_id")
+            ):
+                warnings.append(error or "Broker order sync changed; restart Monitoring before BUY orders")
+                assessment.approved_positions = []
+                assessment.approved_roll_trades = []
+            else:
+                blocked_underlyings = {order.underlying_isin for order in state.orders}
+                old_count = len(assessment.approved_positions) + len(assessment.approved_roll_trades)
+                assessment.approved_positions = [
+                    position for position in assessment.approved_positions
+                    if position.underlying_isin and position.underlying_isin not in blocked_underlyings
+                ]
+                assessment.approved_roll_trades = [
+                    roll for roll in assessment.approved_roll_trades
+                    if roll.replacement.underlying_isin
+                    and roll.replacement.underlying_isin not in blocked_underlyings
+                ]
+                if len(assessment.approved_positions) + len(assessment.approved_roll_trades) != old_count:
+                    warnings.append("BUY orders were blocked because of active orders or unresolved underlyings")
+                active_isins = {order.isin for order in state.orders}
+                if any(position.ticker.isin in active_isins for position in assessment.close_positions):
+                    assessment.close_positions = [
+                        position for position in assessment.close_positions
+                        if position.ticker.isin not in active_isins
+                    ]
+                    warnings.append("An order was suppressed because an order is already active for that warrant")
+        plan = await TradeExecutionAgent(
             dry_run=settings.execution.dry_run,
             min_trade_eur=settings.execution.min_trade_eur,
             order_type=settings.execution.order_type,
         ).run(assessment)
+        plan.warnings.extend(warnings)
+        return plan
 
 
 _pipeline = Pipeline()

@@ -21,6 +21,35 @@
 {% elif stage_status == "awaiting_review" %}
   {% if stage_result %}
   {% set r = stage_result %}
+  {% if r.order_sync_required | default(false) %}
+    {% if r.order_sync %}
+    <div class="alert alert-warning py-2">
+      <strong>Broker sync:</strong> {{ r.order_sync.status }} · account sync {{ r.order_sync.started_at }} to {{ r.order_sync.completed_at }} UTC
+      · order book {{ r.order_sync.order_book_started_at }} to {{ r.order_sync.order_book_completed_at }} UTC
+      · fill history {{ r.order_sync.fill_status }}.
+      {% if r.order_sync.fill_started_at %}
+      Fill sync: {{ r.order_sync.fill_attempt_status }} · {{ r.order_sync.fill_started_at }} to {{ r.order_sync.fill_completed_at or 'not completed' }} UTC.
+      {% endif %}
+      <div>Balances and positions are not atomic with the order book. Trigger a new sync after changing orders.</div>
+      {% if r.order_sync.orders %}
+      <div class="mt-1">Active orders:
+        {% for order in r.order_sync.orders %}
+          <span>{{ order.side }} {{ order.isin or order.wkn }} ({{ order.status }}, open {{ order.open_quantity }} {{ order.quantity_unit }}, underlying {{ order.underlying_isin }}){% if not loop.last %}; {% endif %}</span>
+        {% endfor %}
+      </div>
+      {% endif %}
+      <label class="mt-2">
+        <input type="checkbox" name="confirm_order_sync" value="true" form="approve-form">
+        I checked relevant GitHub Actions and local sync runs and MongoDB availability, and confirm no newer run is unresolved.
+      </label>
+      <div class="small">Confirmation is required for real-depot BUY proposals and applies only to this sync.</div>
+    </div>
+    {% else %}
+    <div class="alert alert-danger py-2">Open-order state unavailable. New BUY proposals are blocked. {{ r.order_sync_error }}</div>
+    {% endif %}
+  {% elif r.order_sync_required is not defined %}
+    <div class="alert alert-warning py-2">This saved result predates order verification. Restart Monitoring before relying on BUY proposals.</div>
+  {% endif %}
   {% if r.market_gate %}
     <div class="alert alert-{{ 'success' if r.market_gate.status == 'open' else ('danger' if r.market_gate.status == 'blocked' else 'secondary') }} py-2">
       <strong>Market gate: {{ r.market_gate.status }}</strong>
@@ -32,7 +61,11 @@
   {% endif %}
   {% set unresolved = r.positions_to_keep | selectattr('underlying_symbol', 'equalto', '') | list %}
   {% set rolls = r.positions_to_roll | default([], true) | list %}
-  {% set holdings_value = (r.nav_eur | float) - (r.available_cash_eur | float) if r.nav_eur is not none and r.available_cash_eur is not none else none %}
+  {% set total_cash = r.total_cash_eur | default(none) %}
+  {% if total_cash is none and r.nav_eur is not none %}
+    <div class="alert alert-warning py-2">This saved result predates total cash valuation; its NAV may exclude reserved cash. Restart Monitoring for an updated valuation.</div>
+  {% endif %}
+  {% set holdings_value = (r.nav_eur | float) - (total_cash | float) if r.nav_eur is not none and total_cash is not none else none %}
   {% set has_nav = r.nav_eur is not none and (r.nav_eur | float) > 0 %}
   {% set rank_label = monitoring_rank_label | default('Screening') %}
   {% set rank_values = monitoring_ranks | default({}) %}
@@ -236,9 +269,14 @@
             {% endfor %}
           </div>
           <div class="card text-center px-4 py-3 shadow-sm border-info">
-            <div class="fs-3 fw-bold {{ 'text-danger' if r.available_cash_eur is not none and (r.available_cash_eur | float) < 0 else 'text-info' }}">{{ r.available_cash_eur | eur if r.available_cash_eur is not none else "—" }}</div>
-            <div class="text-muted small">Free cash (EUR)</div>
-            <div class="text-muted small"><span class="{{ 'text-danger' if r.available_cash_eur is not none and (r.available_cash_eur | float) < 0 and has_nav else 'text-muted' }}">{{ ((r.available_cash_eur | float) / (r.nav_eur | float)) | pct if r.available_cash_eur is not none and has_nav else "—" }}</span> of NAV</div>
+            <div class="fs-3 fw-bold {{ 'text-danger' if total_cash is not none and (total_cash | float) < 0 else 'text-info' }}">{{ total_cash | eur if total_cash is not none else "—" }}</div>
+            <div class="text-muted small">Total cash (EUR)</div>
+            <div class="small {{ 'text-danger' if r.available_cash_eur is not none and (r.available_cash_eur | float) < 0 else 'text-muted' }}">Free cash (EUR): {{ r.available_cash_eur | eur if r.available_cash_eur is not none else "—" }} &middot; {{ ((r.available_cash_eur | float) / (r.nav_eur | float)) | pct if r.available_cash_eur is not none and has_nav else "—" }} of NAV</div>
+            {% if r.unavailable_cash_eur | default(none) is not none and (r.unavailable_cash_eur | float) >= 0 %}
+            <div class="text-muted small">Unavailable due to open orders: {{ r.unavailable_cash_eur | eur }}</div>
+            {% elif r.unavailable_cash_eur | default(none) is not none %}
+            <div class="text-warning small">Free cash exceeds total cash; check broker balances.</div>
+            {% endif %}
           </div>
         </div>
       </div>

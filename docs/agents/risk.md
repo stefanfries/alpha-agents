@@ -21,8 +21,11 @@ positions or sectors.
 - **Sector cap:** total marked EUR exposure per sector must not exceed 30% of NAV by default.
 - **Position count:** use the same `portfolio.max_positions` value as Portfolio and Monitoring.
   A roll replaces an incumbent and does not consume a new-entry slot.
-- Evaluate post-trade exposure: remove planned close positions; for a roll, replace the
-  incumbent exposure with the replacement notional only if both legs pass.
+- For virtual depots, evaluate post-trade exposure: remove planned closes and replace a
+  roll incumbent only if both legs pass. For real depots, retain planned SELL positions
+  and their sector exposure until they have actually been sold and synced.
+- Real-depot open BUYs count toward the position limit; the current confirmed order sync
+  is checked again before Risk and Execution.
 - Reject only the BUY or paired ROLL that breaches a limit. Do not redistribute rejected
   amounts in this phase; they remain cash.
 - Existing positions that have naturally grown above a limit generate warnings, not automatic
@@ -60,6 +63,7 @@ Position bars label each holding with its underlying symbol, underlying name, an
 
 ## Atomic rolls and execution
 
-Risk approves/rejects the incumbent SELL and replacement BUY as one `RollTrade`. Execution
+For virtual depots, Risk approves/rejects the incumbent SELL and replacement BUY as one `RollTrade`. Execution
 groups all approved close and roll SELLs before all BUYs. Since fills are manual, the operator
-must confirm sale proceeds and available cash before placing the planned BUYs.
+must confirm sale proceeds and available cash before placing the planned BUYs. For real depots,
+the incumbent must be sold and synced before a replacement BUY can be proposed.

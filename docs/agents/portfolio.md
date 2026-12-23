@@ -38,7 +38,7 @@ remain represented separately as `Position.quantity`.
 
 ## Sizing
 
-For `equal` sizing, calculate BUY-slot capacity as vacant slots after planned close SELLs plus
+For virtual depots, `equal` sizing calculates BUY-slot capacity as vacant slots after planned close SELLs plus
 planned roll replacements. The standard per-BUY amount allocates opening cash plus expected
 net proceeds from every planned SELL across that capacity, reserving transaction fees and
 slippage for planned BUYs. It is not divided by configured `max_positions` when fewer slots
@@ -73,11 +73,19 @@ Per-order fees are computed by `app/policies/transaction_costs.py`:
 - `issuer_action`: €3.90 total fee.
 - `issuer_no_fee_action`: €0.00 total fee; this takes precedence if both flags are true.
 
-## Roll behavior
+## Virtual-depot roll behavior
 
 - Sell the full incumbent and buy the replacement at the standard per-BUY amount.
 - Include expected net incumbent sale proceeds in the shared run-wide cash pool; do not size
   the replacement directly to consume the incumbent's full value.
+
+  For real depots, only currently available cash funds BUYs. Open BUYs occupy one slot per
+  distinct warrant, including split orders; a partially filled warrant already held occupies
+  only one slot. Planned SELLs neither free slots nor fund BUYs until they execute and the
+  account is synced again. The operator must confirm the displayed current sync in Monitoring;
+  unavailable, changed or unverifiable order data blocks BUY proposals. Active orders also
+  block BUYs of other warrants on the same underlying. A real-depot roll becomes a SELL
+  proposal; the replacement BUY requires a later sync and pipeline run after the sale.
 - Risk approves/rejects both legs together. Execution lists all approved SELLs before any
   BUYs and omits both roll legs if the replacement is rejected or undersized.
 
@@ -103,6 +111,6 @@ bid-marked value and NAV weight plus the Monitoring reason. Roll legs are paired
 
 ## Notes
 
-- Planned SELL proceeds are estimates because broker fills are manual. The operator must
-  verify the SELLs filled and actual cash is sufficient before placing BUYs.
+- Real-depot balances, positions and orders are not an atomic snapshot. The operator must
+  verify the latest sync outcome and actual cash before placing any order.
 - The Portfolio stage does not submit orders. Execution remains dry-run/manual.

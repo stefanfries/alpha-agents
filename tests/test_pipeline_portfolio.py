@@ -58,6 +58,25 @@ async def test_portfolio_account_equal_sizing_uses_available_buy_slots():
 
 
 @pytest.mark.asyncio
+async def test_real_portfolio_reserves_pending_slot_and_does_not_spend_planned_sale():
+    holding = Position(ticker=Ticker(symbol="HELD", isin="HELD"), quantity=1, avg_cost=100)
+    tickers = [Ticker(symbol="A", isin="A"), Ticker(symbol="B", isin="B")]
+    agent = PortfolioConstructionAgent(
+        capital_eur=400000, current_holdings=[holding], max_positions=6, slippage_bps=0,
+        pending_buy_isins={"PENDING"}, use_planned_sale_proceeds=False,
+        planned_metadata_by_isin={ticker.isin: {"issuer_no_fee_action": True} for ticker in tickers},
+        account_snapshot=PortfolioAccountSnapshot(
+            source="real", available_cash_eur=Decimal("303493.83"), nav_eur=Decimal("400000"),
+            holdings=[PortfolioHoldingValue(position=holding, market_value_eur=Decimal("1000"))],
+        ),
+    )
+    result = await agent.run(SelectionResult(selected=tickers, scores={}, rationale={}))
+    assert result.standard_buy_amount_eur == Decimal("75873.45")
+    assert result.expected_net_sell_proceeds_eur == Decimal("0")
+    assert result.close_positions == [holding]
+
+
+@pytest.mark.asyncio
 async def test_portfolio_entry_retains_ask_price_for_quantity_estimate():
     ticker = Ticker(symbol="WKN1", isin="ISIN1", name="Example Corp")
     agent = PortfolioConstructionAgent(
@@ -569,7 +588,9 @@ async def test_portfolio_account_snapshot_uses_latest_real_eur_cash(
     assert snapshot.source == "real"
     adjustment = Decimal("0") if include_optional_accounts else Decimal(other_cash)
     assert snapshot.available_cash_eur == (Decimal(expected_cash) - adjustment if expected_cash is not None else None)
-    assert snapshot.nav_eur == (Decimal(expected_nav) - adjustment if expected_nav is not None else None)
+    expected_total = Decimal("101865.98") + (Decimal(other_cash) if include_optional_accounts else Decimal("0"))
+    assert snapshot.total_cash_eur == expected_total
+    assert snapshot.nav_eur == (expected_total + Decimal("100") if bid is not None else None)
     assert snapshot.valuation_errors == expected_errors
 
 
@@ -613,6 +634,7 @@ def test_portfolio_valuation_preserves_valid_values_when_one_quote_is_missing():
     snapshot = build_portfolio_account_snapshot(
         source="virtual",
         cash_eur=Decimal("100"),
+        total_cash_eur=Decimal("100"),
         holdings=holdings,
         underlying_map={"ISIN_GOOD": "AAPL"},
         warrant_quotes={
@@ -639,3 +661,28 @@ def test_portfolio_valuation_preserves_valid_values_when_one_quote_is_missing():
         "NAV is incomplete because one or more held-position quotes are invalid",
     ]
     assert errors == ["Cash warning", "Cash warning"]
+
+
+@pytest.mark.parametrize("total_cash, expected_nav", [
+    (Decimal("346393.83"), Decimal("346393.83")),
+    (None, None),
+])
+def test_portfolio_valuation_uses_total_cash_for_nav(total_cash, expected_nav):
+    from app.portfolio_valuation import build_portfolio_account_snapshot
+
+    snapshot = build_portfolio_account_snapshot(
+        source="real",
+        cash_eur=Decimal("303493.83"),
+        total_cash_eur=total_cash,
+        holdings=[],
+        underlying_map={},
+        warrant_quotes={},
+        sectors_by_underlying_isin={},
+        underlying_isins_by_symbol={},
+        underlying_names_by_symbol={},
+        errors=[],
+        now=datetime.now(timezone.utc),
+        quote_max_age_hours=72,
+    )
+    assert snapshot.available_cash_eur == Decimal("303493.83")
+    assert snapshot.nav_eur == expected_nav

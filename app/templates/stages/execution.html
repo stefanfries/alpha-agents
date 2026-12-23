@@ -26,6 +26,9 @@
   <div class="d-flex flex-column flex-grow-1 overflow-hidden" style="min-height:0">
     {% if stage_result %}
       {% set r = stage_result %}
+      {% for warning in r.warnings | default([]) %}
+        <div class="alert alert-warning flex-shrink-0 mb-2">{{ warning }}</div>
+      {% endfor %}
       <p class="flex-shrink-0 text-muted small mb-2">
         <strong class="text-body">{{ r.orders | length }}</strong> orders
         {% if r.skipped %}, <span class="text-warning">{{ r.skipped | length }} skipped (below min trade size)</span>{% endif %}.
