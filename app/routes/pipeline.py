@@ -8,24 +8,9 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from app import warrant_availability
-from app.agents.monitoring import MonitoringAgent
-from app.config import resolve_warrant_selection_settings, settings
+from app.config import settings
 from app.db import executions_collection, quant_systems_collection
 from app.formatting import register_currency_filters
-from app.models.signals import (
-    MonitoringResult,
-    PortfolioProposal,
-    RiskAssessment,
-    SelectionResult,
-    WarrantSelectionResult,
-)
-from app.orchestrator import PIPELINE_STAGES, get_pipeline
-from app.policies.screening_ranking import build_screening_ranks
-from app.policies.trend_detection import (
-    TrendDetectionPolicyConfig,
-)
-from app.portfolio_review import build_portfolio_action_tables
-from app.risk_visualization import build_risk_view
 from app.pipeline_lifecycle import (
     approve_execution_stage,
     persist_and_start_execution,
@@ -33,6 +18,7 @@ from app.pipeline_lifecycle import (
 )
 from app.routes.charts import router as charts_router
 from app.routes.pipeline_forms import build_screening_overrides
+from app.routes.stage_context import STAGES, build_stage_review_context
 from app.tools.finhub import FinHubTool
 
 
@@ -41,54 +27,7 @@ router.include_router(charts_router)
 templates = Jinja2Templates(directory="app/templates")
 register_currency_filters(templates.env)
 
-STAGES = PIPELINE_STAGES
-
-STAGE_LABELS: dict[str, str] = {
-    "universe": "Universe",
-    "research": "Research",
-    "screening": "Screening",
-    "monitoring": "Monitoring",
-    "warrant_selection": "Warrant Selection",
-    "portfolio": "Portfolio",
-    "risk": "Risk",
-    "execution": "Execution",
-}
-
 _NO_ID = {"_id": 0}
-
-def _stage_ctx(execution: dict, current_stage: str) -> dict:
-    s_data = execution.get("stages", {}).get(current_stage, {})
-    result = s_data.get("result") or {}
-    gate = result.get("market_gate") or {}
-    symbol = gate.get("benchmark_symbol", "")
-    matching_indices = [
-        index for index, benchmark in settings.research.market_regime_symbols.items()
-        if benchmark == symbol and symbol
-    ]
-    regime = (
-        (execution.get("stages", {}).get("screening") or {}).get("result") or {}
-    ).get("market_regime") or {}
-    if len(matching_indices) == 1:
-        index = matching_indices[0]
-        benchmark_name = settings.research.market_regime_display_names.get(index, index)
-    elif regime.get("symbol") == symbol:
-        benchmark_name = regime.get("display_name") or symbol
-    else:
-        benchmark_name = symbol
-    return {
-        "execution": execution,
-        "execution_id": execution["execution_id"],
-        "qs_id": execution["quant_system_id"],
-        "current_stage": current_stage,
-        "stages": STAGES,
-        "stage_labels": STAGE_LABELS,
-        "stage_status": s_data.get("status", "pending"),
-        "stage_result": s_data.get("result"),
-        "stage_error": s_data.get("error"),
-        "stage_progress": s_data.get("progress"),
-        "market_gate_benchmark_name": benchmark_name,
-    }
-
 
 # ---------------------------------------------------------------------------
 # Per-QS execution list
@@ -149,94 +88,10 @@ async def execution_detail(qs_id: str, execution_id: str) -> RedirectResponse:
 @router.get("/{qs_id}/executions/{execution_id}/stages/{stage}", response_class=HTMLResponse)
 async def stage_review(request: Request, qs_id: str, execution_id: str, stage: str) -> HTMLResponse:
     execution = await executions_collection().find_one({"execution_id": execution_id}, _NO_ID)
-    ctx = _stage_ctx(execution, stage)
-    if stage == "screening":
-        screening_overrides = execution.get("config_overrides", {}).get("screening", {})
-        ctx["screening_cfg"] = {**settings.screening.model_dump(), **screening_overrides}
+    ctx = build_stage_review_context(execution, stage)
     if stage == "universe" and ctx.get("stage_result"):
         adr_isins = ctx["stage_result"].get("adr_isins", [])
         ctx["availability"] = await warrant_availability.availability_map(adr_isins)
-    if stage == "warrant_selection":
-        ws_overrides = execution.get("config_overrides", {}).get("warrant_selection", {}) if execution else {}
-        ws_cfg = resolve_warrant_selection_settings(ws_overrides)
-        ctx["warrant_selection_cfg"] = {
-            "min_months": max(1, int(round(ws_cfg.min_days_to_expiry / 30))),
-            "max_months": max(1, int(round(ws_cfg.max_days_to_expiry / 30))),
-            "strike_min_factor": ws_cfg.strike_min_factor,
-            "strike_max_factor": ws_cfg.strike_max_factor,
-            "min_score": ws_cfg.min_score,
-            "spread_max_pct": ws_cfg.spread_max_pct,
-            "roll_min_improvement": ws_cfg.roll_min_improvement,
-        }
-    if stage == "risk" and execution:
-        risk_overrides = execution.get("config_overrides", {}).get("risk", {})
-        ctx["risk_cfg"] = settings.risk.model_dump() | risk_overrides
-        portfolio_result = (execution.get("stages", {}).get("portfolio") or {}).get("result")
-        warrant_result = (execution.get("stages", {}).get("warrant_selection") or {}).get("result")
-        if ctx.get("stage_result") and portfolio_result and warrant_result:
-            ctx["risk_view"] = build_risk_view(
-                PortfolioProposal.model_validate(portfolio_result),
-                RiskAssessment.model_validate(ctx["stage_result"]),
-                WarrantSelectionResult.model_validate(warrant_result),
-                max_positions=get_pipeline()._portfolio_max_positions(execution),
-                max_position_multiple=risk_overrides.get(
-                    "max_position_multiple", settings.risk.max_position_multiple
-                ),
-            )
-    if stage == "monitoring" and execution:
-        screening = (execution.get("stages", {}).get("screening", {}) or {}).get("result") or {}
-        ranking_metric = execution.get("config_overrides", {}).get("screening", {}).get(
-            "ranking_metric", settings.screening.ranking_metric,
-        )
-        screening_result = SelectionResult.model_validate(
-            {"selected": [], "scores": {}, "rationale": {}} | screening
-        )
-        ranks = build_screening_ranks(screening_result, ranking_metric)
-        ctx["monitoring_rank_label"] = {"tq60": "TQ-60", "tq20": "TQ-20", "tsi": "TSI"}[ranking_metric]
-        ctx["monitoring_ranks"] = ranks
-        if ctx.get("stage_result"):
-            monitoring_result = dict(ctx["stage_result"])
-            enabled_break_rules = TrendDetectionPolicyConfig.from_mapping(
-                {**settings.screening.model_dump(),
-                 **execution.get("config_overrides", {}).get("screening", {})}
-            ).exit_enabled_rules()
-            for field in ("positions_to_sell", "positions_to_roll", "positions_to_keep"):
-                monitoring_result[field] = sorted(
-                    [dict(position) for position in monitoring_result.get(field) or []],
-                    key=lambda position: ranks.get(position.get("underlying_symbol"), {}).get("rank", float("inf")),
-                )
-                for position in monitoring_result[field]:
-                    symbol = position.get("underlying_symbol")
-                    if (
-                        screening_result.trend_signals.get(symbol) == "BREAK"
-                        and position.get("trend_status") == "trend degraded"
-                    ):
-                        position["trend_status"], position["trend_status_detail"] = MonitoringAgent.break_description(
-                            screening_result.policy_results.get(symbol, {}),
-                            enabled_break_rules,
-                            break_policy_values=screening_result.break_policy_results.get(symbol),
-                            last_break_age_bars=screening_result.last_break_age_bars.get(symbol),
-                        )
-            ctx["stage_result"] = monitoring_result
-        mon_overrides = execution.get("config_overrides", {}).get("monitoring", {})
-        wh_overrides = mon_overrides.get("warrant_health", {}) if mon_overrides else {}
-        defs = settings.monitoring.warrant_health
-        ctx["monitoring_health_cfg"] = {
-            "spread_max_pct":       wh_overrides.get("spread_max_pct",       defs.spread_max_pct),
-            "leverage_min":         wh_overrides.get("leverage_min",         defs.leverage_min),
-            "leverage_max":         wh_overrides.get("leverage_max",         defs.leverage_max),
-            "delta_min":            wh_overrides.get("delta_min",            defs.delta_min),
-            "delta_max":            wh_overrides.get("delta_max",            defs.delta_max),
-            "min_days_to_maturity": wh_overrides.get("min_days_to_maturity", defs.min_days_to_maturity),
-        }
-    if stage == "portfolio" and ctx.get("stage_result"):
-        monitoring_data = (execution.get("stages", {}).get("monitoring", {}) or {}).get("result")
-        warrant_selection_data = (execution.get("stages", {}).get("warrant_selection", {}) or {}).get("result")
-        ctx["portfolio_actions"] = build_portfolio_action_tables(
-            PortfolioProposal.model_validate(ctx["stage_result"]),
-            MonitoringResult.model_validate(monitoring_data) if monitoring_data else None,
-            WarrantSelectionResult.model_validate(warrant_selection_data) if warrant_selection_data else None,
-        )
     if stage == "universe" and request.query_params.get("partial") == "1":
         return templates.TemplateResponse(request, "stages/partials/universe_stage_body.html", ctx)
     return templates.TemplateResponse(request, f"stages/{stage}.html", ctx)

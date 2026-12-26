@@ -5,7 +5,8 @@ import subprocess
 import pytest
 
 from app.config import settings
-from app.routes.pipeline import STAGES, STAGE_LABELS, templates
+from app.routes.pipeline import STAGES, templates
+from app.routes.stage_context import STAGE_LABELS
 
 
 def _render_screening():

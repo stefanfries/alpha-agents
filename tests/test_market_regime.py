@@ -8,7 +8,8 @@ from app.agents.screening import SecuritySelectionAgent
 from app.config import ResearchSettings, ScreeningSettings, settings
 from app.models.market import OHLCV, Ticker
 from app.models.signals import MarketGate, MarketRegime, MonitoringResult, ResearchResult
-from app.routes.pipeline import STAGES, STAGE_LABELS, _stage_ctx, templates
+from app.routes.pipeline import STAGES, templates
+from app.routes.stage_context import STAGE_LABELS, _stage_ctx
 
 
 def _benchmark_bars(direction: int, count: int = 80) -> list[OHLCV]:

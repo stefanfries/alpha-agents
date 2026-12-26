@@ -20,7 +20,8 @@ from app.risk_visualization import build_risk_view
 
 
 def test_execution_order_badges_distinguish_sell_from_buy():
-    from app.routes.pipeline import STAGES, STAGE_LABELS, templates
+    from app.routes.pipeline import STAGES, templates
+    from app.routes.stage_context import STAGE_LABELS
 
     html = templates.env.get_template("stages/execution.html").render(
         execution={"execution_id": "exec1"},
