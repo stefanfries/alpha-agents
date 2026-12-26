@@ -1,16 +1,12 @@
-import logging
 from datetime import date
 from typing import Any
-
-import httpx
-from pymongo.errors import PyMongoError
 
 from app.agents.monitoring import WarrantSnapshot
 from app.depot_data import (
     fetch_held_since,
     fetch_holdings,
-    fetch_order_sync,
     fetch_reentry_blocked_symbols,
+    read_order_sync_result,
 )
 from app.execution_workflow import run_execution
 from app.models.market import Position
@@ -25,7 +21,7 @@ from app.models.signals import (
     UniverseResult,
     WarrantSelectionResult,
 )
-from app.order_sync import OrderSyncState, OrderSyncUnavailable
+from app.order_sync import OrderSyncState
 from app.pipeline_lifecycle import run_pipeline_stage
 from app.portfolio_data import fetch_portfolio_account_snapshot
 from app.portfolio_workflow import run_portfolio
@@ -43,8 +39,6 @@ from app.warrant_underlyings import (
     resolve_underlying_names_from_universe,
 )
 from app.warrant_selection_workflow import run_warrant_selection
-
-logger = logging.getLogger(__name__)
 
 class Pipeline:
     async def run_stage(self, execution_id: str, stage: str) -> None:
@@ -91,11 +85,7 @@ class Pipeline:
 
     @staticmethod
     async def _read_order_sync(run: dict) -> tuple[OrderSyncState | None, str | None]:
-        try:
-            return await fetch_order_sync(run), None
-        except (OrderSyncUnavailable, PyMongoError, httpx.HTTPError) as exc:
-            logger.warning("Cannot verify broker order sync: %s", exc)
-            return None, f"Cannot verify broker order sync: {exc}"
+        return await read_order_sync_result(run)
 
     async def _monitoring_order_sync(
         self, run: dict, result: MonitoringResult, holdings: list[Position],

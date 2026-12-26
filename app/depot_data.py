@@ -1,7 +1,10 @@
+import logging
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
+import httpx
 from pymongo import ReadPreference
+from pymongo.errors import PyMongoError
 from pymongo.read_concern import ReadConcern
 
 from app.db import (
@@ -19,6 +22,8 @@ from app.depot_positions import (
 from app.models.market import Position
 from app.order_sync import OrderSyncState, OrderSyncUnavailable, read_order_sync, resolve_order_underlyings
 from app.tools.finhub import FinHubTool
+
+logger = logging.getLogger(__name__)
 
 
 async def _linked_depot(run: dict) -> dict[str, Any] | None:
@@ -73,6 +78,16 @@ async def fetch_order_sync(run: dict) -> OrderSyncState:
         if latest != original_state:
             raise OrderSyncUnavailable("Order sync changed while resolving instruments")
     return state
+
+
+async def read_order_sync_result(
+    run: dict,
+) -> tuple[OrderSyncState | None, str | None]:
+    try:
+        return await fetch_order_sync(run), None
+    except (OrderSyncUnavailable, PyMongoError, httpx.HTTPError) as exc:
+        logger.warning("Cannot verify broker order sync: %s", exc)
+        return None, f"Cannot verify broker order sync: {exc}"
 
 
 async def fetch_held_since(run: dict) -> dict[str, date]:

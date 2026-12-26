@@ -1,10 +1,37 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
+import httpx
 import pytest
+from pymongo.errors import PyMongoError
 
 import app.depot_data as depot_data
+from app.order_sync import OrderSyncUnavailable
 from app.orchestrator import Pipeline
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [
+        OrderSyncUnavailable("sync unavailable"),
+        PyMongoError("database unavailable"),
+        httpx.HTTPError("request failed"),
+    ],
+)
+async def test_read_order_sync_result_surfaces_expected_failures(
+    monkeypatch, caplog, error
+):
+    async def fail_fetch(_run):
+        raise error
+
+    monkeypatch.setattr(depot_data, "fetch_order_sync", fail_fetch)
+
+    state, message = await depot_data.read_order_sync_result({"quant_system_id": "qs1"})
+
+    assert state is None
+    assert message == f"Cannot verify broker order sync: {error}"
+    assert "Cannot verify broker order sync" in caplog.text
 
 
 @pytest.mark.asyncio
