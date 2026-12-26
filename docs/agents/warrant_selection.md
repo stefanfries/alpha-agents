@@ -101,8 +101,10 @@ name); only warrant sourcing and the strike chart follow the override.
 
 ### Advisory momentum challengers
 
-The orchestrator uses the execution's Screening ranking metric (`tsi`, `tq20`, or
-`tq60`) and the exact universe-wide ranking shared with Monitoring. A challenger
+The screening-ranking policy in `app/policies/screening_ranking.py` uses the
+execution's Screening ranking metric (`tsi`, `tq20`, or `tq60`) and the exact
+universe-wide ranking shared with Monitoring to determine the benchmark and
+eligible challenger list. A challenger
 must already be in Screening's selected top-N pool, be eligible apart from the
 market gate (not held or blocked from re-entry), and rank strictly better than the weakest ranked KEEP/ROLL
 underlying. SELL holdings do not set the benchmark. Equal metric values share a
