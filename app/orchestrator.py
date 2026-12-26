@@ -41,7 +41,11 @@ from app.models.signals import (
     UniverseResult,
     WarrantSelectionResult,
 )
-from app.monitoring_context import build_monitoring_input, resolve_monitoring_settings
+from app.monitoring_context import (
+    apply_account_snapshot,
+    build_monitoring_input,
+    resolve_monitoring_settings,
+)
 from app.order_sync import OrderSyncState, OrderSyncUnavailable, pending_buy_isins
 from app.policies.screening_ranking import build_challenger_ranking
 from app.policies.trend_detection import TrendDetectionPolicyConfig
@@ -397,16 +401,8 @@ class Pipeline:
                 free_positions=free,
                 excluded_symbols=[],
                 market_gate=market_gate,
-                nav_eur=account_snapshot.nav_eur,
-                total_cash_eur=account_snapshot.total_cash_eur,
-                available_cash_eur=account_snapshot.available_cash_eur,
-                unavailable_cash_eur=(
-                    account_snapshot.total_cash_eur - account_snapshot.available_cash_eur
-                    if account_snapshot.total_cash_eur is not None and account_snapshot.available_cash_eur is not None
-                    else None
-                ),
-                valuation_errors=account_snapshot.valuation_errors,
             )
+            result = apply_account_snapshot(result, account_snapshot)
             return await self._monitoring_order_sync(run, result, current_holdings, account_snapshot.source, max_positions)
 
         warrant_underlying_map = await self._fetch_warrant_underlying_map(run, current_holdings)
@@ -464,17 +460,7 @@ class Pipeline:
         result.keep_existing_isins = []
         result.roll_underlyings = sorted({p.underlying_symbol for p in result.positions_to_roll if p.underlying_symbol})
         result.roll_keep_underlyings = []
-        result = result.model_copy(update={
-            "nav_eur": account_snapshot.nav_eur,
-            "total_cash_eur": account_snapshot.total_cash_eur,
-            "available_cash_eur": account_snapshot.available_cash_eur,
-            "unavailable_cash_eur": (
-                account_snapshot.total_cash_eur - account_snapshot.available_cash_eur
-                if account_snapshot.total_cash_eur is not None and account_snapshot.available_cash_eur is not None
-                else None
-            ),
-            "valuation_errors": account_snapshot.valuation_errors,
-        })
+        result = apply_account_snapshot(result, account_snapshot)
         return await self._monitoring_order_sync(run, result, current_holdings, account_snapshot.source, max_positions)
 
     @staticmethod

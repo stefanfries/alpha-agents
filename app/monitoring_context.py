@@ -4,7 +4,12 @@ from typing import Any
 from app.agents.monitoring import MonitoringInput, WarrantSnapshot
 from app.config import MonitoringSettings, settings
 from app.models.market import Position
-from app.models.signals import MarketGate, SelectionResult
+from app.models.signals import (
+    MarketGate,
+    MonitoringResult,
+    PortfolioAccountSnapshot,
+    SelectionResult,
+)
 
 
 def resolve_monitoring_settings(overrides: dict[str, Any]) -> MonitoringSettings:
@@ -49,4 +54,25 @@ def build_monitoring_input(
         reentry_blocked_symbols=reentry_blocked_symbols,
         market_gate=market_gate,
         max_positions=max_positions,
+    )
+
+
+def apply_account_snapshot(
+    result: MonitoringResult,
+    snapshot: PortfolioAccountSnapshot,
+) -> MonitoringResult:
+    unavailable_cash = (
+        snapshot.total_cash_eur - snapshot.available_cash_eur
+        if snapshot.total_cash_eur is not None
+        and snapshot.available_cash_eur is not None
+        else None
+    )
+    return result.model_copy(
+        update={
+            "nav_eur": snapshot.nav_eur,
+            "total_cash_eur": snapshot.total_cash_eur,
+            "available_cash_eur": snapshot.available_cash_eur,
+            "unavailable_cash_eur": unavailable_cash,
+            "valuation_errors": snapshot.valuation_errors,
+        }
     )
