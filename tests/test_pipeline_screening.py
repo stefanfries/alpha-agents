@@ -242,7 +242,7 @@ def test_trend_indicator_snapshots_cover_bars_and_mark_state_changes():
     import json
 
     from app.policies.trend_detection import TrendDetectionPolicyConfig
-    from app.routes.pipeline import _compute_trend_indicator_snapshots
+    from app.chart_data import _compute_trend_indicator_snapshots
 
     ticker = Ticker(symbol="SYN")
     closes = [100.0 + i * 0.5 for i in range(60)] + [130.0 - i * 0.8 for i in range(20)]
