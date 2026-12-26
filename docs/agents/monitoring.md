@@ -25,7 +25,8 @@ class MonitoringInput(BaseModel):
     max_positions: int                     # from execution config override or PortfolioSettings
 ```
 
-The orchestrator builds `MonitoringInput` from:
+`app/monitoring_context.py` resolves monitoring overrides and assembles
+`MonitoringInput`; the orchestrator supplies the fetched stage data from:
 
 - `SelectionResult` (stages.screening.result)
 - `underlying_names` from screening universe (`all_tickers` fallback `selected`), then enriched for held rows

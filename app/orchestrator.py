@@ -9,14 +9,14 @@ from pymongo.errors import PyMongoError
 
 from app import warrant_availability
 from app.agents.execution import TradeExecutionAgent
-from app.agents.monitoring import MonitoringAgent, MonitoringInput, WarrantSnapshot
+from app.agents.monitoring import MonitoringAgent, WarrantSnapshot
 from app.agents.portfolio import PortfolioConstructionAgent
 from app.agents.research import ResearchAgent, ResearchInput
 from app.agents.risk import RiskAgent
 from app.agents.screening import SecuritySelectionAgent
 from app.agents.universe import UniverseAgent, UniverseInput
 from app.agents.warrant_selection import WarrantSelectionAgent
-from app.config import MonitoringSettings, resolve_warrant_selection_settings, settings
+from app.config import resolve_warrant_selection_settings, settings
 from app.db import (
     executions_collection,
     update_stage_progress,
@@ -41,6 +41,7 @@ from app.models.signals import (
     UniverseResult,
     WarrantSelectionResult,
 )
+from app.monitoring_context import build_monitoring_input, resolve_monitoring_settings
 from app.order_sync import OrderSyncState, OrderSyncUnavailable, pending_buy_isins
 from app.policies.screening_ranking import build_challenger_ranking
 from app.policies.trend_detection import TrendDetectionPolicyConfig
@@ -433,16 +434,7 @@ class Pipeline:
         underlying_names.update(names_from_universe)
         held_since_map = await self._fetch_held_since(run)
         overrides = run.get("config_overrides", {}).get("monitoring", {})
-        if overrides:
-            base = settings.monitoring.model_dump()
-            for k, v in overrides.items():
-                if isinstance(v, dict) and isinstance(base.get(k), dict):
-                    base[k] = {**base[k], **v}
-                else:
-                    base[k] = v
-            mon_cfg = MonitoringSettings.model_validate(base)
-        else:
-            mon_cfg = settings.monitoring
+        mon_cfg = resolve_monitoring_settings(overrides)
         reentry_blocked_symbols = await self._fetch_reentry_blocked_symbols(
             run,
             screening_symbols=screening_symbols,
@@ -451,26 +443,22 @@ class Pipeline:
         enabled_break_rules = TrendDetectionPolicyConfig.from_mapping(
             {**settings.screening.model_dump(), **screening_overrides}
         ).exit_enabled_rules()
-        result = await MonitoringAgent(
-            settings=mon_cfg,
-            max_positions=max_positions,
-        ).run(MonitoringInput(
-            candidates=screening.selected,
-            scores=screening.scores,
-            trend_signals=screening.trend_signals,
-            last_break_age_bars=screening.last_break_age_bars,
+        monitoring_input = build_monitoring_input(
+            screening=screening,
             underlying_names=underlying_names,
             current_holdings=current_holdings,
             warrant_underlying_map=warrant_underlying_map,
             held_since_map=held_since_map,
             warrant_snapshots=warrant_snapshots,
-            policy_results=screening.policy_results,
-            break_policy_results=screening.break_policy_results,
             enabled_break_rules=enabled_break_rules,
             reentry_blocked_symbols=reentry_blocked_symbols,
             market_gate=market_gate,
             max_positions=max_positions,
-        ))
+        )
+        result = await MonitoringAgent(
+            settings=mon_cfg,
+            max_positions=max_positions,
+        ).run(monitoring_input)
 
         # Monitoring is classification-only. Replacement lookup happens in warrant_selection.
         result.keep_existing_isins = []
