@@ -273,7 +273,7 @@ def test_trend_indicator_snapshots_cover_bars_and_mark_state_changes():
 async def test_chart_tsi_thresholds_match_indicator_states(monkeypatch, chart_name, overrides):
     import json
 
-    from app.routes import pipeline
+    from app.routes import charts
 
     config = {
         "policy_tsi_above": False,
@@ -299,15 +299,15 @@ async def test_chart_tsi_thresholds_match_indicator_states(monkeypatch, chart_na
             ]
             return {tickers[0].symbol: _make_synthetic_bars(tickers[0], closes)}
 
-    monkeypatch.setattr(pipeline, "executions_collection", lambda: FakeCollection())
-    monkeypatch.setattr(pipeline, "YFinanceTool", FakeYFinance)
-    monkeypatch.setattr(pipeline.settings.screening, "policy_tsi_new_min", 15.5)
-    monkeypatch.setattr(pipeline.settings.screening, "policy_tsi_break_max", 22.25)
+    monkeypatch.setattr(charts, "executions_collection", lambda: FakeCollection())
+    monkeypatch.setattr(charts, "YFinanceTool", FakeYFinance)
+    monkeypatch.setattr(charts.settings.screening, "policy_tsi_new_min", 15.5)
+    monkeypatch.setattr(charts.settings.screening, "policy_tsi_break_max", 22.25)
 
     if chart_name == "chart_screening":
-        response = await pipeline.chart_screening("qs", "exec", "SYN", signals=0, regressions=0)
+        response = await charts.chart_screening("qs", "exec", "SYN", signals=0, regressions=0)
     else:
-        response = await pipeline.chart_warrant("qs", "exec", "SYN")
+        response = await charts.chart_warrant("qs", "exec", "SYN")
 
     data = json.loads(response.body.decode().split("data-chart='", 1)[1].split("'", 1)[0])
     assert data["tsi_new_min"] == (-12.5 if overrides else 15.5)

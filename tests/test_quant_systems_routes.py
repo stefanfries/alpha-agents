@@ -9,7 +9,7 @@ async def test_warrant_price_chart_ranges(monkeypatch, period, interval, days):
     from datetime import datetime
     from html.parser import HTMLParser
 
-    from app.routes import pipeline
+    from app.routes import charts
 
     class FixedDatetime(datetime):
         @classmethod
@@ -38,9 +38,9 @@ async def test_warrant_price_chart_ranges(monkeypatch, period, interval, days):
                 ],
             }
 
-    monkeypatch.setattr(pipeline, "datetime", FixedDatetime)
-    monkeypatch.setattr(pipeline, "FinHubTool", FakeFinHub)
-    response = await pipeline.chart_warrant_price("qs", "execution", "TEST123", period)
+    monkeypatch.setattr(charts, "datetime", FixedDatetime)
+    monkeypatch.setattr(charts, "FinHubTool", FakeFinHub)
+    response = await charts.chart_warrant_price("qs", "execution", "TEST123", period)
     text = response.body.decode()
     assert "Issuer &lt;venue&gt;" in text
     assert "EUR" in text
@@ -74,7 +74,7 @@ async def test_warrant_price_chart_ranges(monkeypatch, period, interval, days):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failed", [False, True])
 async def test_warrant_price_chart_empty_and_error_keep_controls(monkeypatch, failed):
-    from app.routes import pipeline
+    from app.routes import charts
 
     class FakeFinHub:
         async def __aenter__(self):
@@ -91,9 +91,9 @@ async def test_warrant_price_chart_empty_and_error_keep_controls(monkeypatch, fa
     async def no_retry(function, *args, **kwargs):
         return await function(*args, **kwargs)
 
-    monkeypatch.setattr(pipeline, "FinHubTool", FakeFinHub)
-    monkeypatch.setattr(pipeline, "retry_call", no_retry)
-    response = await pipeline.chart_warrant_price("qs", "execution", "TEST123", "2W")
+    monkeypatch.setattr(charts, "FinHubTool", FakeFinHub)
+    monkeypatch.setattr(charts, "retry_call", no_retry)
+    response = await charts.chart_warrant_price("qs", "execution", "TEST123", "2W")
     text = response.body.decode()
     assert 'data-warrant-range="2W"' in text
     assert "data-chart=" not in text
