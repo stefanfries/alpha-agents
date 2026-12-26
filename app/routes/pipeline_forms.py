@@ -1,6 +1,11 @@
 import numpy as np
 
-from app.config import ScreeningSettings
+from app.config import (
+    MonitoringWarrantHealthSettings,
+    RiskSettings,
+    ScreeningSettings,
+    WarrantSelectionSettings,
+)
 
 
 def build_screening_overrides(
@@ -153,4 +158,155 @@ def build_screening_overrides(
         "policy_tsi_below_break": policy_tsi_below_break is not None,
         "policy_tsi_break_max": parsed_tsi_break_max,
         "break_min_true": safe_break_min,
+    }
+
+
+def build_warrant_selection_overrides(
+    defaults: WarrantSelectionSettings,
+    *,
+    min_months: str | None = None,
+    max_months: str | None = None,
+    strike_min_factor: str | None = None,
+    strike_max_factor: str | None = None,
+    min_score: str | None = None,
+    spread_max_pct: str | None = None,
+) -> dict[str, int | float]:
+    try:
+        parsed_min_months = int(min_months) if min_months not in (None, "") else 9
+    except ValueError:
+        parsed_min_months = 9
+    try:
+        parsed_max_months = int(max_months) if max_months not in (None, "") else 15
+    except ValueError:
+        parsed_max_months = 15
+
+    safe_min_months = max(1, min(parsed_min_months, 36))
+    safe_max_months = max(1, min(parsed_max_months, 36))
+    if safe_max_months < safe_min_months:
+        safe_max_months = safe_min_months
+
+    try:
+        parsed_strike_min_factor = (
+            float(strike_min_factor) if strike_min_factor not in (None, "") else 0.95
+        )
+    except ValueError:
+        parsed_strike_min_factor = 0.95
+    try:
+        parsed_strike_max_factor = (
+            float(strike_max_factor) if strike_max_factor not in (None, "") else 1.00
+        )
+    except ValueError:
+        parsed_strike_max_factor = 1.00
+    safe_strike_min_factor = max(0.1, min(parsed_strike_min_factor, 2.0))
+    safe_strike_max_factor = max(0.1, min(parsed_strike_max_factor, 2.0))
+    if safe_strike_max_factor < safe_strike_min_factor:
+        safe_strike_max_factor = safe_strike_min_factor
+
+    try:
+        parsed_min_score = float(min_score) if min_score not in (None, "") else 0.0
+    except ValueError:
+        parsed_min_score = 0.0
+    safe_min_score = max(0.0, min(parsed_min_score, 1.0))
+
+    try:
+        parsed_spread_max_pct = (
+            float(spread_max_pct)
+            if spread_max_pct not in (None, "")
+            else defaults.spread_max_pct
+        )
+    except ValueError:
+        parsed_spread_max_pct = defaults.spread_max_pct
+    safe_spread_max_pct = max(0.0, min(parsed_spread_max_pct, 20.0))
+
+    return {
+        "min_days_to_expiry": safe_min_months * 30,
+        "max_days_to_expiry": safe_max_months * 30,
+        "strike_min_factor": safe_strike_min_factor,
+        "strike_max_factor": safe_strike_max_factor,
+        "min_score": safe_min_score,
+        "spread_max_pct": safe_spread_max_pct,
+    }
+
+
+def build_monitoring_health_overrides(
+    defaults: MonitoringWarrantHealthSettings,
+    *,
+    spread_max_pct: str | None = None,
+    leverage_min: str | None = None,
+    leverage_max: str | None = None,
+    delta_min: str | None = None,
+    delta_max: str | None = None,
+    min_days_to_maturity: str | None = None,
+) -> dict[str, int | float]:
+    def parse_float(value: str | None, default: float) -> float:
+        try:
+            return float(value) if value not in (None, "") else default
+        except ValueError:
+            return default
+
+    def parse_int(value: str | None, default: int) -> int:
+        try:
+            return int(value) if value not in (None, "") else default
+        except ValueError:
+            return default
+
+    safe_spread = max(
+        0.0, min(parse_float(spread_max_pct, defaults.spread_max_pct), 20.0)
+    )
+    safe_leverage_min = max(
+        0.0, min(parse_float(leverage_min, defaults.leverage_min), 50.0)
+    )
+    safe_leverage_max = max(
+        0.0, min(parse_float(leverage_max, defaults.leverage_max), 50.0)
+    )
+    safe_delta_min = max(0.0, min(parse_float(delta_min, defaults.delta_min), 1.0))
+    safe_delta_max = max(0.0, min(parse_float(delta_max, defaults.delta_max), 1.0))
+    safe_days = max(
+        0,
+        min(
+            parse_int(min_days_to_maturity, defaults.min_days_to_maturity),
+            730,
+        ),
+    )
+    if safe_leverage_max < safe_leverage_min:
+        safe_leverage_max = safe_leverage_min
+    if safe_delta_max < safe_delta_min:
+        safe_delta_max = safe_delta_min
+    return {
+        "spread_max_pct": safe_spread,
+        "leverage_min": safe_leverage_min,
+        "leverage_max": safe_leverage_max,
+        "delta_min": safe_delta_min,
+        "delta_max": safe_delta_max,
+        "min_days_to_maturity": safe_days,
+    }
+
+
+def build_risk_overrides(
+    defaults: RiskSettings,
+    *,
+    max_position_multiple: str | None = None,
+    max_sector_pct: str | None = None,
+) -> dict[str, float]:
+    def parse_float(value: str | None, default: float) -> float:
+        try:
+            parsed = float(value) if value not in (None, "") else default
+        except ValueError:
+            parsed = default
+        return parsed if np.isfinite(parsed) else default
+
+    safe_position_multiple = max(
+        0.0,
+        min(
+            parse_float(max_position_multiple, defaults.max_position_multiple),
+            20.0,
+        ),
+    )
+    safe_sector_pct = max(
+        0.0,
+        min(parse_float(max_sector_pct, defaults.max_sector_weight * 100), 100.0),
+    )
+    return {
+        "max_position_multiple": safe_position_multiple,
+        "max_sector_weight": safe_sector_pct / 100,
     }

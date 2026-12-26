@@ -2,7 +2,6 @@ import uuid
 from datetime import datetime, timezone
 from typing import Annotated, Any
 
-import numpy as np
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
@@ -17,7 +16,12 @@ from app.pipeline_lifecycle import (
     restart_execution_from_stage,
 )
 from app.routes.charts import router as charts_router
-from app.routes.pipeline_forms import build_screening_overrides
+from app.routes.pipeline_forms import (
+    build_monitoring_health_overrides,
+    build_risk_overrides,
+    build_screening_overrides,
+    build_warrant_selection_overrides,
+)
 from app.routes.stage_context import STAGES, build_stage_review_context
 from app.tools.finhub import FinHubTool
 
@@ -205,127 +209,37 @@ async def restart_stage(
         )
 
     if maturity_range_submitted is not None:
-        try:
-            parsed_min_months = int(ws_min_months) if ws_min_months not in (None, "") else 9
-        except ValueError:
-            parsed_min_months = 9
-        try:
-            parsed_max_months = int(ws_max_months) if ws_max_months not in (None, "") else 15
-        except ValueError:
-            parsed_max_months = 15
-
-        safe_min_months = max(1, min(parsed_min_months, 36))
-        safe_max_months = max(1, min(parsed_max_months, 36))
-        if safe_max_months < safe_min_months:
-            safe_max_months = safe_min_months
-
-        try:
-            parsed_strike_min_factor = (
-                float(ws_strike_min_factor)
-                if ws_strike_min_factor not in (None, "")
-                else 0.95
+        updates["config_overrides.warrant_selection"] = (
+            build_warrant_selection_overrides(
+                settings.warrant_selection,
+                min_months=ws_min_months,
+                max_months=ws_max_months,
+                strike_min_factor=ws_strike_min_factor,
+                strike_max_factor=ws_strike_max_factor,
+                min_score=ws_min_score,
+                spread_max_pct=ws_spread_max_pct,
             )
-        except ValueError:
-            parsed_strike_min_factor = 0.95
-        try:
-            parsed_strike_max_factor = (
-                float(ws_strike_max_factor)
-                if ws_strike_max_factor not in (None, "")
-                else 1.00
-            )
-        except ValueError:
-            parsed_strike_max_factor = 1.00
-
-        safe_strike_min_factor = max(0.1, min(parsed_strike_min_factor, 2.0))
-        safe_strike_max_factor = max(0.1, min(parsed_strike_max_factor, 2.0))
-        if safe_strike_max_factor < safe_strike_min_factor:
-            safe_strike_max_factor = safe_strike_min_factor
-
-        try:
-            parsed_min_score = (
-                float(ws_min_score)
-                if ws_min_score not in (None, "")
-                else 0.0
-            )
-        except ValueError:
-            parsed_min_score = 0.0
-        safe_min_score = max(0.0, min(parsed_min_score, 1.0))
-
-        try:
-            parsed_spread_max_pct = (
-                float(ws_spread_max_pct)
-                if ws_spread_max_pct not in (None, "")
-                else settings.warrant_selection.spread_max_pct
-            )
-        except ValueError:
-            parsed_spread_max_pct = settings.warrant_selection.spread_max_pct
-        safe_spread_max_pct = max(0.0, min(parsed_spread_max_pct, 20.0))
-
-        updates["config_overrides.warrant_selection"] = {
-            "min_days_to_expiry": safe_min_months * 30,
-            "max_days_to_expiry": safe_max_months * 30,
-            "strike_min_factor": safe_strike_min_factor,
-            "strike_max_factor": safe_strike_max_factor,
-            "min_score": safe_min_score,
-            "spread_max_pct": safe_spread_max_pct,
-        }
+        )
 
     if monitoring_health_submitted is not None:
-        defs = settings.monitoring.warrant_health
-
-        def _parse_float(val: str | None, default: float) -> float:
-            try:
-                return float(val) if val not in (None, "") else default
-            except ValueError:
-                return default
-
-        def _parse_int(val: str | None, default: int) -> int:
-            try:
-                return int(val) if val not in (None, "") else default
-            except ValueError:
-                return default
-
-        safe_spread   = max(0.0, min(_parse_float(wh_spread_max_pct,   defs.spread_max_pct),  20.0))
-        safe_lev_min  = max(0.0, min(_parse_float(wh_leverage_min,      defs.leverage_min),    50.0))
-        safe_lev_max  = max(0.0, min(_parse_float(wh_leverage_max,      defs.leverage_max),    50.0))
-        safe_delta_min = max(0.0, min(_parse_float(wh_delta_min,        defs.delta_min),        1.0))
-        safe_delta_max = max(0.0, min(_parse_float(wh_delta_max,        defs.delta_max),        1.0))
-        safe_days     = max(0,    min(_parse_int(wh_min_days_to_maturity, defs.min_days_to_maturity), 730))
-        if safe_lev_max < safe_lev_min:
-            safe_lev_max = safe_lev_min
-        if safe_delta_max < safe_delta_min:
-            safe_delta_max = safe_delta_min
         updates["config_overrides.monitoring"] = {
-            "warrant_health": {
-                "spread_max_pct":       safe_spread,
-                "leverage_min":         safe_lev_min,
-                "leverage_max":         safe_lev_max,
-                "delta_min":            safe_delta_min,
-                "delta_max":            safe_delta_max,
-                "min_days_to_maturity": safe_days,
-            }
+            "warrant_health": build_monitoring_health_overrides(
+                settings.monitoring.warrant_health,
+                spread_max_pct=wh_spread_max_pct,
+                leverage_min=wh_leverage_min,
+                leverage_max=wh_leverage_max,
+                delta_min=wh_delta_min,
+                delta_max=wh_delta_max,
+                min_days_to_maturity=wh_min_days_to_maturity,
+            )
         }
 
     if risk_limits_submitted is not None:
-        def _risk_float(value: str | None, default: float) -> float:
-            try:
-                parsed = float(value) if value not in (None, "") else default
-            except ValueError:
-                parsed = default
-            return parsed if np.isfinite(parsed) else default
-
-        max_position_multiple = max(
-            0.0,
-            min(_risk_float(risk_max_position_multiple, settings.risk.max_position_multiple), 20.0),
+        updates["config_overrides.risk"] = build_risk_overrides(
+            settings.risk,
+            max_position_multiple=risk_max_position_multiple,
+            max_sector_pct=risk_max_sector_pct,
         )
-        max_sector_pct = max(
-            0.0,
-            min(_risk_float(risk_max_sector_pct, settings.risk.max_sector_weight * 100), 100.0),
-        )
-        updates["config_overrides.risk"] = {
-            "max_position_multiple": max_position_multiple,
-            "max_sector_weight": max_sector_pct / 100,
-        }
 
     await restart_execution_from_stage(execution_id, from_stage, updates)
     return RedirectResponse(url=f"/quant-systems/{qs_id}/executions/{execution_id}/stages/{from_stage}", status_code=303)

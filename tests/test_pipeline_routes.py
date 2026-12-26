@@ -290,6 +290,65 @@ def test_screening_form_normalization_uses_defaults_and_sanitizes_non_finite_val
     assert config["break_min_true"] == 1
 
 
+def test_remaining_restart_form_normalizers_preserve_bounds_and_ordering():
+    from app.config import (
+        MonitoringWarrantHealthSettings,
+        RiskSettings,
+        WarrantSelectionSettings,
+    )
+    from app.routes.pipeline_forms import (
+        build_monitoring_health_overrides,
+        build_risk_overrides,
+        build_warrant_selection_overrides,
+    )
+
+    warrant = build_warrant_selection_overrides(
+        WarrantSelectionSettings(),
+        min_months="40",
+        max_months="1",
+        strike_min_factor="1.5",
+        strike_max_factor="0.5",
+        min_score="4",
+        spread_max_pct="-1",
+    )
+    assert warrant == {
+        "min_days_to_expiry": 1080,
+        "max_days_to_expiry": 1080,
+        "strike_min_factor": 1.5,
+        "strike_max_factor": 1.5,
+        "min_score": 1.0,
+        "spread_max_pct": 0.0,
+    }
+
+    monitoring = build_monitoring_health_overrides(
+        MonitoringWarrantHealthSettings(),
+        spread_max_pct="-3",
+        leverage_min="8",
+        leverage_max="2",
+        delta_min="0.9",
+        delta_max="0.1",
+        min_days_to_maturity="900",
+    )
+    assert monitoring == {
+        "spread_max_pct": 0.0,
+        "leverage_min": 8.0,
+        "leverage_max": 8.0,
+        "delta_min": 0.9,
+        "delta_max": 0.9,
+        "min_days_to_maturity": 730,
+    }
+
+    risk = build_risk_overrides(
+        RiskSettings(),
+        max_position_multiple="nan",
+        max_sector_pct="inf",
+    )
+    assert risk == {
+        "max_position_multiple": RiskSettings().max_position_multiple,
+        "max_sector_weight": RiskSettings().max_sector_weight,
+    }
+
+
 @pytest.mark.asyncio
 async def test_screening_stage_context_includes_config_defaults_and_run_overrides(monkeypatch):
     from starlette.requests import Request
@@ -450,6 +509,49 @@ async def test_restart_stage_persists_warrant_maturity_range(monkeypatch):
         "strike_max_factor": 1.0,
         "min_score": 0.62,
         "spread_max_pct": 2.25,
+    }
+
+
+@pytest.mark.asyncio
+async def test_restart_stage_persists_monitoring_health_overrides(monkeypatch):
+    from app import pipeline_lifecycle
+    from app.routes import pipeline as pipeline_module
+
+    class FakeCollection:
+        def __init__(self) -> None:
+            self.calls: list[tuple[dict, dict]] = []
+
+        async def update_one(self, selector: dict, update: dict) -> None:
+            self.calls.append((selector, update))
+
+    fake_collection = FakeCollection()
+    monkeypatch.setattr(pipeline_lifecycle, "executions_collection", lambda: fake_collection)
+    monkeypatch.setattr(pipeline_lifecycle, "schedule_pipeline_stage", lambda *_args: None)
+
+    await pipeline_module.restart_stage(
+        qs_id="qs1",
+        execution_id="exec-monitoring",
+        stage="monitoring",
+        from_stage="monitoring",
+        monitoring_health_submitted="1",
+        wh_spread_max_pct="2.0",
+        wh_leverage_min="4.0",
+        wh_leverage_max="7.0",
+        wh_delta_min="0.4",
+        wh_delta_max="0.6",
+        wh_min_days_to_maturity="90",
+    )
+
+    _, update = fake_collection.calls[0]
+    assert update["$set"]["config_overrides.monitoring"] == {
+        "warrant_health": {
+            "spread_max_pct": 2.0,
+            "leverage_min": 4.0,
+            "leverage_max": 7.0,
+            "delta_min": 0.4,
+            "delta_max": 0.6,
+            "min_days_to_maturity": 90,
+        }
     }
 
 
