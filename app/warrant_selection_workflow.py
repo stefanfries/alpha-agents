@@ -12,6 +12,7 @@ from app.models.signals import (
     SelectionResult,
     WarrantSelectionResult,
 )
+from app.pipeline_policies import screening_market_gate
 from app.tools.finhub import FinHubTool
 from app.warrant_selection_context import build_warrant_selection_context
 
@@ -29,7 +30,7 @@ async def run_warrant_selection(
     monitoring_data = run["stages"]["monitoring"]["result"]
     monitoring = MonitoringResult.model_validate(monitoring_data)
     screening = SelectionResult.model_validate(run["stages"]["screening"]["result"])
-    gate = pipeline._screening_market_gate(run, screening)
+    gate = screening_market_gate(run, screening)
     blocked = gate.status == "blocked" or (
         monitoring.market_gate is not None and monitoring.market_gate.status == "blocked"
     )

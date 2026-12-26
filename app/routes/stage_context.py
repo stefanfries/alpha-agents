@@ -9,8 +9,8 @@ from app.models.signals import (
     SelectionResult,
     WarrantSelectionResult,
 )
-from app.orchestrator import get_pipeline
 from app.pipeline_lifecycle import PIPELINE_STAGES
+from app.pipeline_policies import portfolio_max_positions
 from app.policies.screening_ranking import build_screening_ranks
 from app.policies.trend_detection import TrendDetectionPolicyConfig
 from app.portfolio_review import build_portfolio_action_tables
@@ -105,7 +105,7 @@ def build_stage_review_context(
                 PortfolioProposal.model_validate(portfolio_result),
                 RiskAssessment.model_validate(context["stage_result"]),
                 WarrantSelectionResult.model_validate(warrant_result),
-                max_positions=get_pipeline()._portfolio_max_positions(execution),
+                max_positions=portfolio_max_positions(execution),
                 max_position_multiple=risk_overrides.get(
                     "max_position_multiple", settings.risk.max_position_multiple
                 ),

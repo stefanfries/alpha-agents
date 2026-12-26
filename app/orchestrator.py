@@ -6,7 +6,6 @@ import httpx
 from pymongo.errors import PyMongoError
 
 from app.agents.monitoring import WarrantSnapshot
-from app.config import settings
 from app.depot_data import (
     fetch_held_since,
     fetch_holdings,
@@ -17,7 +16,6 @@ from app.execution_workflow import run_execution
 from app.models.market import Position
 from app.models.signals import (
     ExecutionPlan,
-    MarketGate,
     MonitoringResult,
     PortfolioAccountSnapshot,
     PortfolioProposal,
@@ -49,32 +47,6 @@ from app.warrant_selection_workflow import run_warrant_selection
 logger = logging.getLogger(__name__)
 
 class Pipeline:
-    @staticmethod
-    def _screening_market_gate(run: dict, screening: SelectionResult) -> MarketGate:
-        if screening.market_gate is not None:
-            return screening.market_gate
-        overrides = run.get("config_overrides", {}).get("screening", {})
-        cfg = settings.screening.model_copy(update=overrides)
-        enabled = cfg.market_gate_supertrend or cfg.market_gate_red_regime
-        if enabled:
-            logger.warning("Market gate not evaluated; blocking entries until Research and Screening are rerun")
-        return MarketGate(
-            status="blocked" if enabled else "disabled",
-            reasons=["Market gate not evaluated; restart Research"] if enabled else [],
-        )
-
-    def _portfolio_max_positions(self, run: dict) -> int:
-        """Resolve max positions from execution config, fallback to global settings."""
-        portfolio_cfg = run.get("config_overrides", {}).get("portfolio", {})
-        raw = portfolio_cfg.get("max_positions")
-        if raw is None:
-            return settings.portfolio.max_positions
-        try:
-            value = int(raw)
-        except (TypeError, ValueError):
-            return settings.portfolio.max_positions
-        return value if value > 0 else settings.portfolio.max_positions
-
     async def run_stage(self, execution_id: str, stage: str) -> None:
         await run_pipeline_stage(self, execution_id, stage)
 

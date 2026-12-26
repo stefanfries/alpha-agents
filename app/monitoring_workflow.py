@@ -12,6 +12,7 @@ from app.monitoring_context import (
     resolve_monitoring_settings,
 )
 from app.order_sync import pending_buy_isins
+from app.pipeline_policies import portfolio_max_positions, screening_market_gate
 from app.policies.trend_detection import TrendDetectionPolicyConfig
 
 if TYPE_CHECKING:
@@ -21,13 +22,13 @@ if TYPE_CHECKING:
 async def run_monitoring(pipeline: Pipeline, run: dict[str, Any]) -> MonitoringResult:
     screening = SelectionResult.model_validate(run["stages"]["screening"]["result"])
     screening_overrides = run.get("config_overrides", {}).get("screening", {})
-    market_gate = pipeline._screening_market_gate(run, screening)
+    market_gate = screening_market_gate(run, screening)
     name_source = screening.all_tickers or screening.selected
     universe_names_by_isin = {t.isin: t.name for t in name_source if t.isin and t.name}
     underlying_names = {t.symbol: t.name for t in name_source if t.name}
     screening_symbols = set(screening.trend_signals.keys())
     current_holdings = await pipeline._fetch_holdings(run)
-    max_positions = pipeline._portfolio_max_positions(run)
+    max_positions = portfolio_max_positions(run)
 
     # Warrant selection fills free positions from the permitted candidate pool.
     if not current_holdings:

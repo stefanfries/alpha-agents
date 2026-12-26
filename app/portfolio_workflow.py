@@ -6,6 +6,7 @@ from app.agents.portfolio import PortfolioConstructionAgent
 from app.config import settings
 from app.models.signals import PortfolioProposal, WarrantSelectionResult
 from app.order_sync import OrderSyncState
+from app.pipeline_policies import portfolio_max_positions
 from app.portfolio_context import build_portfolio_context
 from app.portfolio_order_safety import (
     apply_portfolio_proposal_safeguards,
@@ -55,7 +56,7 @@ async def run_portfolio(
         capital_eur=run.get("capital_eur", settings.portfolio.capital_eur),
         current_holdings=current_holdings,
         sizing_method=settings.portfolio.sizing_method,
-        max_positions=pipeline._portfolio_max_positions(run),
+        max_positions=portfolio_max_positions(run),
         slippage_bps=portfolio_overrides.get(
             "slippage_bps",
             settings.portfolio.slippage_bps,
