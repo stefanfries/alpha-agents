@@ -29,15 +29,10 @@ async def test_execution_form_respects_hitl_checkbox(monkeypatch, form_data, exp
         async def insert_one(self, document):
             self.document = document
 
-    class FakePipeline:
-        async def run_stage(self, _execution_id, _stage):
-            return None
-
     executions = FakeExecutions()
     monkeypatch.setattr(pipeline_module, "quant_systems_collection", FakeQuantSystems)
     monkeypatch.setattr(pipeline_module, "executions_collection", lambda: executions)
-    monkeypatch.setattr(pipeline_module, "get_pipeline", lambda: FakePipeline())
-    monkeypatch.setattr(pipeline_module, "_fire", lambda coro: coro.close())
+    monkeypatch.setattr(pipeline_module, "schedule_pipeline_stage", lambda *_args: None)
     application = FastAPI()
     application.include_router(router)
 
@@ -62,14 +57,9 @@ async def test_monitoring_approval_does_not_require_order_sync_confirmation(monk
         async def update_one(self, selector, update):
             self.update = update
 
-    class FakePipeline:
-        async def run_stage(self, execution_id, stage):
-            return None
-
     collection = FakeCollection()
     monkeypatch.setattr(pipeline_module, "executions_collection", lambda: collection)
-    monkeypatch.setattr(pipeline_module, "get_pipeline", lambda: FakePipeline())
-    monkeypatch.setattr(pipeline_module, "_fire", lambda coro: coro.close())
+    monkeypatch.setattr(pipeline_module, "schedule_pipeline_stage", lambda *_args: None)
     await pipeline_module.approve_stage("qs1", "exec1", "monitoring")
     assert collection.update["$set"]["stages.monitoring.status"] == "approved"
     assert "order_sync_confirmed_run_id" not in collection.update["$set"]
@@ -78,6 +68,7 @@ async def test_monitoring_approval_does_not_require_order_sync_confirmation(monk
 
 @pytest.mark.asyncio
 async def test_restart_stage_persists_screening_policy_form_values(monkeypatch):
+    from app import pipeline_lifecycle
     from app.routes import pipeline as pipeline_module
 
     class FakeCollection:
@@ -87,15 +78,10 @@ async def test_restart_stage_persists_screening_policy_form_values(monkeypatch):
         async def update_one(self, selector: dict, update: dict) -> None:
             self.calls.append((selector, update))
 
-    class FakePipeline:
-        async def run_stage(self, execution_id: str, from_stage: str) -> None:
-            return None
-
     fake_collection = FakeCollection()
 
-    monkeypatch.setattr(pipeline_module, "executions_collection", lambda: fake_collection)
-    monkeypatch.setattr(pipeline_module, "get_pipeline", lambda: FakePipeline())
-    monkeypatch.setattr(pipeline_module, "_fire", lambda coro: coro.close())
+    monkeypatch.setattr(pipeline_lifecycle, "executions_collection", lambda: fake_collection)
+    monkeypatch.setattr(pipeline_lifecycle, "schedule_pipeline_stage", lambda *_args: None)
 
     response = await pipeline_module.restart_stage(
         qs_id="qs1",
@@ -171,6 +157,7 @@ async def test_restart_stage_persists_screening_policy_form_values(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_restart_stage_clamps_tq_thresholds_and_handles_invalid(monkeypatch):
+    from app import pipeline_lifecycle
     from app.routes import pipeline as pipeline_module
 
     class FakeCollection:
@@ -180,15 +167,10 @@ async def test_restart_stage_clamps_tq_thresholds_and_handles_invalid(monkeypatc
         async def update_one(self, selector: dict, update: dict) -> None:
             self.calls.append((selector, update))
 
-    class FakePipeline:
-        async def run_stage(self, execution_id: str, from_stage: str) -> None:
-            return None
-
     fake_collection = FakeCollection()
 
-    monkeypatch.setattr(pipeline_module, "executions_collection", lambda: fake_collection)
-    monkeypatch.setattr(pipeline_module, "get_pipeline", lambda: FakePipeline())
-    monkeypatch.setattr(pipeline_module, "_fire", lambda coro: coro.close())
+    monkeypatch.setattr(pipeline_lifecycle, "executions_collection", lambda: fake_collection)
+    monkeypatch.setattr(pipeline_lifecycle, "schedule_pipeline_stage", lambda *_args: None)
 
     await pipeline_module.restart_stage(
         qs_id="qs1",
@@ -378,6 +360,7 @@ async def test_monitoring_refreshes_saved_degraded_status_from_screening(
 
 @pytest.mark.asyncio
 async def test_restart_stage_persists_warrant_maturity_range(monkeypatch):
+    from app import pipeline_lifecycle
     from app.routes import pipeline as pipeline_module
 
     class FakeCollection:
@@ -387,15 +370,10 @@ async def test_restart_stage_persists_warrant_maturity_range(monkeypatch):
         async def update_one(self, selector: dict, update: dict) -> None:
             self.calls.append((selector, update))
 
-    class FakePipeline:
-        async def run_stage(self, execution_id: str, from_stage: str) -> None:
-            return None
-
     fake_collection = FakeCollection()
 
-    monkeypatch.setattr(pipeline_module, "executions_collection", lambda: fake_collection)
-    monkeypatch.setattr(pipeline_module, "get_pipeline", lambda: FakePipeline())
-    monkeypatch.setattr(pipeline_module, "_fire", lambda coro: coro.close())
+    monkeypatch.setattr(pipeline_lifecycle, "executions_collection", lambda: fake_collection)
+    monkeypatch.setattr(pipeline_lifecycle, "schedule_pipeline_stage", lambda *_args: None)
 
     await pipeline_module.restart_stage(
         qs_id="qs1",
@@ -426,6 +404,7 @@ async def test_restart_stage_persists_warrant_maturity_range(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_restart_stage_persists_risk_limits(monkeypatch):
+    from app import pipeline_lifecycle
     from app.routes import pipeline as pipeline_module
 
     class FakeCollection:
@@ -435,14 +414,9 @@ async def test_restart_stage_persists_risk_limits(monkeypatch):
         async def update_one(self, selector: dict, update: dict) -> None:
             self.calls.append((selector, update))
 
-    class FakePipeline:
-        async def run_stage(self, execution_id: str, from_stage: str) -> None:
-            return None
-
     fake_collection = FakeCollection()
-    monkeypatch.setattr(pipeline_module, "executions_collection", lambda: fake_collection)
-    monkeypatch.setattr(pipeline_module, "get_pipeline", lambda: FakePipeline())
-    monkeypatch.setattr(pipeline_module, "_fire", lambda coro: coro.close())
+    monkeypatch.setattr(pipeline_lifecycle, "executions_collection", lambda: fake_collection)
+    monkeypatch.setattr(pipeline_lifecycle, "schedule_pipeline_stage", lambda *_args: None)
 
     await pipeline_module.restart_stage(
         qs_id="qs1",
@@ -463,6 +437,7 @@ async def test_restart_stage_persists_risk_limits(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_restart_clears_progress_for_rerun_stages(monkeypatch):
+    from app import pipeline_lifecycle
     import app.routes.pipeline as pipeline_module
 
     class FakeExecutionsCollection:
@@ -470,20 +445,26 @@ async def test_restart_clears_progress_for_rerun_stages(monkeypatch):
 
         async def update_one(self, _query, update):
             self.update = update
-
-    class FakePipeline:
-        async def run_stage(self, _execution_id, _stage):
-            return None
+            events.append("persist")
 
     collection = FakeExecutionsCollection()
     scheduled = []
-    monkeypatch.setattr(pipeline_module, "executions_collection", lambda: collection)
-    monkeypatch.setattr(pipeline_module, "get_pipeline", FakePipeline)
-    monkeypatch.setattr(pipeline_module, "_fire", scheduled.append)
+    events = []
+
+    def schedule(execution_id, stage):
+        scheduled.append((execution_id, stage))
+        events.append("schedule")
+
+    monkeypatch.setattr(pipeline_lifecycle, "executions_collection", lambda: collection)
+    monkeypatch.setattr(pipeline_lifecycle, "schedule_pipeline_stage", schedule)
 
     await pipeline_module.restart_stage("qs1", "exec1", "warrant_selection", "warrant_selection")
-    await scheduled[0]
 
     updates = collection.update["$set"]
     assert updates["stages.warrant_selection.progress"] is None
     assert updates["stages.portfolio.progress"] is None
+    assert updates["stages.warrant_selection.status"] == "running"
+    assert updates["current_stage"] == "warrant_selection"
+    assert updates["status"] == "running"
+    assert scheduled == [("exec1", "warrant_selection")]
+    assert events == ["persist", "schedule"]

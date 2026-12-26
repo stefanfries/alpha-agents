@@ -1,4 +1,3 @@
-import asyncio
 import uuid
 from datetime import datetime, timezone
 from typing import Annotated, Any
@@ -27,6 +26,10 @@ from app.policies.trend_detection import (
 )
 from app.portfolio_review import build_portfolio_action_tables
 from app.risk_visualization import build_risk_view
+from app.pipeline_lifecycle import (
+    restart_execution_from_stage,
+    schedule_pipeline_stage,
+)
 from app.routes.charts import router as charts_router
 from app.routes.pipeline_forms import build_screening_overrides
 from app.tools.finhub import FinHubTool
@@ -51,16 +54,6 @@ STAGE_LABELS: dict[str, str] = {
 }
 
 _NO_ID = {"_id": 0}
-
-# Keep task references alive to prevent GC before completion
-_bg_tasks: set[asyncio.Task] = set()
-
-
-def _fire(coro) -> None:
-    task = asyncio.create_task(coro)
-    _bg_tasks.add(task)
-    task.add_done_callback(_bg_tasks.discard)
-
 
 def _stage_ctx(execution: dict, current_stage: str) -> dict:
     s_data = execution.get("stages", {}).get(current_stage, {})
@@ -134,7 +127,7 @@ async def create_execution(
     }
     execution_doc["stages"][STAGES[0]]["status"] = "running"
     await executions_collection().insert_one(execution_doc)
-    _fire(get_pipeline().run_stage(execution_id, STAGES[0]))
+    schedule_pipeline_stage(execution_id, STAGES[0])
     return RedirectResponse(url=f"/quant-systems/{qs_id}/executions/{execution_id}", status_code=303)
 
 
@@ -273,7 +266,7 @@ async def approve_stage(
             {"execution_id": execution_id},
             {"$set": updates},
         )
-        _fire(get_pipeline().run_stage(execution_id, next_stage))
+        schedule_pipeline_stage(execution_id, next_stage)
         return RedirectResponse(url=f"/quant-systems/{qs_id}/executions/{execution_id}/stages/{next_stage}", status_code=303)
 
     await executions_collection().update_one(
@@ -338,16 +331,7 @@ async def restart_stage(
     risk_max_position_multiple: Annotated[str | None, Form()] = None,
     risk_max_sector_pct: Annotated[str | None, Form()] = None,
 ) -> RedirectResponse:
-    idx = STAGES.index(from_stage)
-    updates: dict = {}
-    for s in STAGES[idx:]:
-        updates[f"stages.{s}.status"] = "pending"
-        updates[f"stages.{s}.result"] = None
-        updates[f"stages.{s}.error"] = None
-        updates[f"stages.{s}.progress"] = None
-    updates["current_stage"] = from_stage
-    updates[f"stages.{from_stage}.status"] = "running"
-    updates["status"] = "running"
+    updates: dict[str, Any] = {}
 
     if policies_submitted is not None:
         updates["config_overrides.screening"] = build_screening_overrides(
@@ -503,8 +487,7 @@ async def restart_stage(
             "max_sector_weight": max_sector_pct / 100,
         }
 
-    await executions_collection().update_one({"execution_id": execution_id}, {"$set": updates})
-    _fire(get_pipeline().run_stage(execution_id, from_stage))
+    await restart_execution_from_stage(execution_id, from_stage, updates)
     return RedirectResponse(url=f"/quant-systems/{qs_id}/executions/{execution_id}/stages/{from_stage}", status_code=303)
 
 
