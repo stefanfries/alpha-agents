@@ -37,7 +37,6 @@ from app.models.signals import (
     PortfolioProposal,
     ResearchResult,
     RiskAssessment,
-    RollCandidate,
     SelectionResult,
     UniverseResult,
     WarrantSelectionResult,
@@ -53,7 +52,6 @@ from app.order_sync import (
     order_sync_matches_run,
     pending_buy_isins,
 )
-from app.policies.screening_ranking import build_challenger_ranking
 from app.policies.trend_detection import TrendDetectionPolicyConfig
 from app.portfolio_context import build_portfolio_context
 from app.portfolio_data import fetch_portfolio_account_snapshot
@@ -69,6 +67,7 @@ from app.warrant_underlyings import (
     fetch_warrant_underlying_map,
     resolve_underlying_names_from_universe,
 )
+from app.warrant_selection_context import build_warrant_selection_context
 
 logger = logging.getLogger(__name__)
 
@@ -288,68 +287,38 @@ class Pipeline:
         blocked = gate.status == "blocked" or (
             monitoring.market_gate is not None and monitoring.market_gate.status == "blocked"
         )
-        if blocked:
-            excluded_symbols = set(monitoring.excluded_symbols)
-            candidates = [ticker for ticker in screening.selected if ticker.symbol not in excluded_symbols]
-            logger.warning("Market gate blocked new entries; searching eligible challengers for advisory comparison")
-        else:
-            candidates = monitoring.entry_candidates
-
-        research = ResearchResult.model_validate(run["stages"]["research"]["result"])
-        prices: dict[str, float] = {
-            sym: float(fund["currentPrice"])
-            for sym, fund in research.fundamentals.items()
-            if fund.get("currentPrice")
-        }
-
         ranking_metric = run.get("config_overrides", {}).get("screening", {}).get(
             "ranking_metric", settings.screening.ranking_metric,
         )
-        retained_symbols = {
-            review.underlying_symbol
-            for review in [*monitoring.positions_to_keep, *monitoring.positions_to_roll]
-        }
-        challenger_ranking = build_challenger_ranking(
-            screening, candidates, retained_symbols, ranking_metric
+        if blocked:
+            logger.warning("Market gate blocked new entries; searching eligible challengers for advisory comparison")
+        context = build_warrant_selection_context(
+            run,
+            screening,
+            monitoring,
+            blocked=blocked,
+            ranking_metric=ranking_metric,
         )
+
         # Absence from the ENTRY shortlist is normal for incumbents. Monitoring ranks
         # use the full evaluated universe; missing ranks here mean unavailable/invalid data.
-        unranked_incumbents = challenger_ranking.unranked_incumbents
+        unranked_incumbents = context.challenger_ranking.unranked_incumbents
         if unranked_incumbents:
             logger.warning(
                 "Challenger discovery: retained underlyings lack valid %s ranks: %s; "
                 "benchmark uses ranked holdings only",
                 ranking_metric, ", ".join(unranked_incumbents),
             )
-        challenger_symbols = challenger_ranking.symbols
-        underlying_by_symbol = {
-            t.symbol: t for t in (screening.all_tickers or screening.selected) if t.isin
-        }
-        roll_candidates: list[RollCandidate] = []
-        for review in monitoring.positions_to_roll:
-            underlying = underlying_by_symbol.get(review.underlying_symbol)
-            if underlying is None:
-                logger.info(
-                    "Roll candidate %s has no underlying ISIN in screening — cannot search replacement",
-                    review.underlying_symbol,
-                )
-                continue
-            roll_candidates.append(RollCandidate(
-                underlying=underlying,
-                warrant_isin=review.warrant_isin,
-                warrant_wkn=review.warrant_wkn,
-                spread_pct=review.spread_pct,
-                leverage=review.leverage,
-                delta=review.delta,
-                days_to_maturity=review.days_to_maturity,
-                strike=review.strike,
-                maturity_date=review.maturity_date,
-            ))
+        for symbol in context.unresolved_roll_symbols:
+            logger.info(
+                "Roll candidate %s has no underlying ISIN in screening — cannot search replacement",
+                symbol,
+            )
 
         async def on_progress(phase: Literal["entry", "roll"], done: int, total: int, active: list[str]) -> None:
             await update_stage_progress(execution_id, "warrant_selection", {
                 "phase": phase, "done": done, "total": total, "active": active,
-                "challenger_count": len(challenger_symbols),
+                "challenger_count": len(context.challenger_ranking.symbols),
             })
 
         overrides = await warrant_availability.overrides_map()
@@ -359,7 +328,7 @@ class Pipeline:
             await self._wake_finhub(execution_id, finhub, "warrant_selection")
             result = await WarrantSelectionAgent(
                 finhub=finhub,
-                prices=prices,
+                prices=context.prices,
                 min_days_to_expiry=ws_cfg.min_days_to_expiry,
                 max_days_to_expiry=ws_cfg.max_days_to_expiry,
                 strike_min_factor=ws_cfg.strike_min_factor,
@@ -370,14 +339,18 @@ class Pipeline:
                 max_selected=0 if blocked else monitoring.free_positions,
                 isin_overrides=overrides,
                 on_progress=on_progress,
-                roll_candidates=roll_candidates,
+                roll_candidates=context.roll_candidates,
                 roll_min_improvement=ws_cfg.roll_min_improvement,
-                challenger_symbols=challenger_symbols,
-            ).run(SelectionResult(selected=candidates, scores={t.symbol: 1.0 for t in candidates}, rationale={}))
+                challenger_symbols=context.challenger_ranking.symbols,
+            ).run(SelectionResult(
+                selected=context.candidates,
+                scores={ticker.symbol: 1.0 for ticker in context.candidates},
+                rationale={},
+            ))
 
         result.challenger_ranking_metric = ranking_metric
-        result.challenger_benchmark_symbol = challenger_ranking.benchmark_symbol
-        result.challenger_benchmark_rank = challenger_ranking.benchmark_rank
+        result.challenger_benchmark_symbol = context.challenger_ranking.benchmark_symbol
+        result.challenger_benchmark_rank = context.challenger_ranking.benchmark_rank
         result.challenger_unranked_incumbents = unranked_incumbents
         result.entry_blocked_by_market_gate = blocked
         return result

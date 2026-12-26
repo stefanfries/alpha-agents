@@ -101,6 +101,7 @@ name); only warrant sourcing and the strike chart follow the override.
 
 ### Advisory momentum challengers
 
+`app/warrant_selection_context.py` prepares candidate prices and roll candidates.
 The screening-ranking policy in `app/policies/screening_ranking.py` uses the
 execution's Screening ranking metric (`tsi`, `tq20`, or `tq60`) and the exact
 universe-wide ranking shared with Monitoring to determine the benchmark and
