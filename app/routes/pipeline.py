@@ -27,8 +27,9 @@ from app.policies.trend_detection import (
 from app.portfolio_review import build_portfolio_action_tables
 from app.risk_visualization import build_risk_view
 from app.pipeline_lifecycle import (
+    approve_execution_stage,
+    persist_and_start_execution,
     restart_execution_from_stage,
-    schedule_pipeline_stage,
 )
 from app.routes.charts import router as charts_router
 from app.routes.pipeline_forms import build_screening_overrides
@@ -126,8 +127,7 @@ async def create_execution(
         "stages": {s: {"status": "pending"} for s in STAGES},
     }
     execution_doc["stages"][STAGES[0]]["status"] = "running"
-    await executions_collection().insert_one(execution_doc)
-    schedule_pipeline_stage(execution_id, STAGES[0])
+    await persist_and_start_execution(execution_doc)
     return RedirectResponse(url=f"/quant-systems/{qs_id}/executions/{execution_id}", status_code=303)
 
 
@@ -253,27 +253,12 @@ async def approve_stage(
     stage: str,
     kept: Annotated[list[str] | None, Form()] = None,
 ) -> RedirectResponse:
-    idx = STAGES.index(stage)
-    if idx + 1 < len(STAGES):
-        next_stage = STAGES[idx + 1]
-        updates: dict[str, Any] = {
-            f"stages.{stage}.status": "approved",
-            "current_stage": next_stage,
-            f"stages.{next_stage}.status": "running",
-            "status": "running",
-        }
-        await executions_collection().update_one(
-            {"execution_id": execution_id},
-            {"$set": updates},
-        )
-        schedule_pipeline_stage(execution_id, next_stage)
-        return RedirectResponse(url=f"/quant-systems/{qs_id}/executions/{execution_id}/stages/{next_stage}", status_code=303)
-
-    await executions_collection().update_one(
-        {"execution_id": execution_id},
-        {"$set": {f"stages.{stage}.status": "approved", "status": "complete"}},
+    next_stage = await approve_execution_stage(execution_id, stage)
+    redirect_stage = next_stage or stage
+    return RedirectResponse(
+        url=f"/quant-systems/{qs_id}/executions/{execution_id}/stages/{redirect_stage}",
+        status_code=303,
     )
-    return RedirectResponse(url=f"/quant-systems/{qs_id}/executions/{execution_id}/stages/{stage}", status_code=303)
 
 
 # ---------------------------------------------------------------------------

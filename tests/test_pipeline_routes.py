@@ -14,6 +14,7 @@ async def test_execution_form_respects_hitl_checkbox(monkeypatch, form_data, exp
     import httpx
     from fastapi import FastAPI
 
+    from app import pipeline_lifecycle
     from app.routes import pipeline as pipeline_module
     from app.routes.pipeline import router
 
@@ -25,14 +26,22 @@ async def test_execution_form_respects_hitl_checkbox(monkeypatch, form_data, exp
                 "config_overrides": {},
             }
 
+    events = []
+
     class FakeExecutions:
         async def insert_one(self, document):
             self.document = document
+            events.append("persist")
 
     executions = FakeExecutions()
+    scheduled = []
     monkeypatch.setattr(pipeline_module, "quant_systems_collection", FakeQuantSystems)
-    monkeypatch.setattr(pipeline_module, "executions_collection", lambda: executions)
-    monkeypatch.setattr(pipeline_module, "schedule_pipeline_stage", lambda *_args: None)
+    monkeypatch.setattr(pipeline_lifecycle, "executions_collection", lambda: executions)
+    monkeypatch.setattr(
+        pipeline_lifecycle,
+        "schedule_pipeline_stage",
+        lambda *args: (scheduled.append(args), events.append("schedule")),
+    )
     application = FastAPI()
     application.include_router(router)
 
@@ -47,22 +56,64 @@ async def test_execution_form_respects_hitl_checkbox(monkeypatch, form_data, exp
 
     assert response.status_code == 303
     assert executions.document["hitl_mode"] is expected_hitl
+    assert scheduled == [(executions.document["execution_id"], "universe")]
+    assert events == ["persist", "schedule"]
 
 
 @pytest.mark.asyncio
 async def test_monitoring_approval_does_not_require_order_sync_confirmation(monkeypatch):
+    from app import pipeline_lifecycle
     from app.routes import pipeline as pipeline_module
+
+    events = []
 
     class FakeCollection:
         async def update_one(self, selector, update):
             self.update = update
+            events.append("persist")
 
     collection = FakeCollection()
-    monkeypatch.setattr(pipeline_module, "executions_collection", lambda: collection)
-    monkeypatch.setattr(pipeline_module, "schedule_pipeline_stage", lambda *_args: None)
-    await pipeline_module.approve_stage("qs1", "exec1", "monitoring")
+    scheduled = []
+
+    def schedule(*args):
+        scheduled.append(args)
+        events.append("schedule")
+
+    monkeypatch.setattr(pipeline_lifecycle, "executions_collection", lambda: collection)
+    monkeypatch.setattr(pipeline_lifecycle, "schedule_pipeline_stage", schedule)
+    response = await pipeline_module.approve_stage("qs1", "exec1", "monitoring")
     assert collection.update["$set"]["stages.monitoring.status"] == "approved"
+    assert collection.update["$set"]["current_stage"] == "warrant_selection"
+    assert collection.update["$set"]["stages.warrant_selection.status"] == "running"
+    assert collection.update["$set"]["status"] == "running"
     assert "order_sync_confirmed_run_id" not in collection.update["$set"]
+    assert scheduled == [("exec1", "warrant_selection")]
+    assert events == ["persist", "schedule"]
+    assert response.headers["location"].endswith("/stages/warrant_selection")
+
+
+@pytest.mark.asyncio
+async def test_final_execution_approval_marks_complete_without_scheduling(monkeypatch):
+    from app import pipeline_lifecycle
+    from app.routes import pipeline as pipeline_module
+
+    class FakeCollection:
+        async def update_one(self, _selector, update):
+            self.update = update
+
+    collection = FakeCollection()
+    scheduled = []
+    monkeypatch.setattr(pipeline_lifecycle, "executions_collection", lambda: collection)
+    monkeypatch.setattr(pipeline_lifecycle, "schedule_pipeline_stage", scheduled.append)
+
+    response = await pipeline_module.approve_stage("qs1", "exec1", "execution")
+
+    assert collection.update["$set"] == {
+        "stages.execution.status": "approved",
+        "status": "complete",
+    }
+    assert scheduled == []
+    assert response.headers["location"].endswith("/stages/execution")
 
 
 
