@@ -56,7 +56,8 @@ Universe Res.  Screen. Monitor. Warrant Portfolio Risk  Execution
    fresh FinHub bid quotes, then sizes equal BUY notionals from opening cash plus expected net
    proceeds from all planned SELLs (including roll incumbents), reserving estimated BUY
    fees/slippage and dividing across available BUY slots after planned closes plus roll
-   replacements. Unused slots/cash are not redistributed.
+   replacements. Unused slots/cash are not redistributed. Snapshot data acquisition lives in
+   `app/portfolio_data.py`; pure valuation assembly lives in `app/portfolio_valuation.py`.
 8. **Risk Agent**: Blocks risk-increasing orders when NAV/quotes are incomplete; enforces a
    per-warrant cap of `3 × NAV / max_positions` and an 80%-of-NAV sector cap using
    underlying ISINs. Existing over-limit holdings are reported, not automatically sold.

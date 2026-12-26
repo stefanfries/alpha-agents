@@ -434,7 +434,7 @@ async def test_empty_entry_pool_preserves_kept_positions_in_portfolio(sizing_met
 
 @pytest.mark.asyncio
 async def test_portfolio_account_snapshot_values_virtual_holding_at_fresh_bid(monkeypatch):
-    import app.orchestrator as orchestrator_module
+    import app.portfolio_data as portfolio_data_module
     from app.orchestrator import Pipeline
 
     class FakeQuantSystemsCollection:
@@ -452,9 +452,9 @@ async def test_portfolio_account_snapshot_values_virtual_holding_at_fresh_bid(mo
     )
     quote_time = datetime.now(timezone.utc)
     pipeline = Pipeline()
-    monkeypatch.setattr(orchestrator_module, "quant_systems_collection", lambda: FakeQuantSystemsCollection())
+    monkeypatch.setattr(portfolio_data_module, "quant_systems_collection", lambda: FakeQuantSystemsCollection())
     monkeypatch.setattr(
-        orchestrator_module,
+        portfolio_data_module,
         "virtual_depot_snapshots_collection",
         lambda: FakeSnapshotsCollection(),
     )
@@ -524,7 +524,7 @@ async def test_portfolio_account_snapshot_values_virtual_holding_at_fresh_bid(mo
 async def test_portfolio_account_snapshot_uses_latest_real_eur_cash(
     monkeypatch, include_optional_accounts, cash_value, other_cash, bid, expected_cash, expected_nav, expected_errors,
 ):
-    import app.orchestrator as orchestrator_module
+    import app.portfolio_data as portfolio_data_module
     from app.orchestrator import Pipeline
 
     class FakeQuantSystemsCollection:
@@ -567,8 +567,8 @@ async def test_portfolio_account_snapshot_uses_latest_real_eur_cash(
             raise KeyError(collection)
 
     pipeline = Pipeline()
-    monkeypatch.setattr(orchestrator_module, "quant_systems_collection", lambda: FakeQuantSystemsCollection())
-    monkeypatch.setattr(orchestrator_module, "finance_db", lambda: FakeFinanceDB())
+    monkeypatch.setattr(portfolio_data_module, "quant_systems_collection", lambda: FakeQuantSystemsCollection())
+    monkeypatch.setattr(portfolio_data_module, "finance_db", lambda: FakeFinanceDB())
 
     snapshot = await pipeline._fetch_portfolio_account_snapshot(
         {"quant_system_id": "qs1"},
