@@ -89,6 +89,8 @@ Per-order fees are computed by `app/policies/transaction_costs.py`:
   block BUYs of other warrants on the same underlying. A real-depot roll becomes a SELL
   proposal; the replacement BUY requires a later sync and pipeline run after the sale.
   Portfolio-stage order-sync checks are isolated in `app/portfolio_order_safety.py`.
+  The shared expected-run comparison lives in `app/order_sync.py`; Portfolio, Risk, and
+  Execution keep their stage-specific blocking and warning behavior.
 - Risk approves/rejects both legs together. Execution lists all approved SELLs before any
   BUYs and omits both roll legs if the replacement is rejected or undersized.
 

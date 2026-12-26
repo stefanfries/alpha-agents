@@ -7,7 +7,7 @@ from app.models.signals import (
     SelectionResult,
     WarrantSelectionResult,
 )
-from app.order_sync import OrderSyncState, pending_buy_isins
+from app.order_sync import OrderSyncState, order_sync_matches_run, pending_buy_isins
 
 
 @dataclass
@@ -36,7 +36,8 @@ def prepare_portfolio_order_safety(
     monitoring_order_sync = monitoring_result.get("order_sync") or {}
     monitoring_run_id = monitoring_order_sync.get("run_id")
     if order_state and (
-        not monitoring_run_id or order_state.run_id != str(monitoring_run_id)
+        not monitoring_run_id
+        or not order_sync_matches_run(order_state, str(monitoring_run_id))
     ):
         order_error = (
             "Broker order sync changed since Monitoring; restart Monitoring before "

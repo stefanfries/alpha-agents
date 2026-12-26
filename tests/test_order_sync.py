@@ -3,7 +3,12 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.order_sync import OrderSyncUnavailable, read_order_sync, resolve_order_underlyings
+from app.order_sync import (
+    OrderSyncUnavailable,
+    order_sync_matches_run,
+    read_order_sync,
+    resolve_order_underlyings,
+)
 
 NOW = datetime(2026, 12, 23, tzinfo=timezone.utc)
 
@@ -79,6 +84,16 @@ async def test_complete_order_sync_preserves_quantity_and_validates_every_depot(
     assert state.fill_status == "complete"
     assert str(state.orders[0].open_quantity) == "7"
     assert state.orders[0].quantity_unit == "XXC"
+
+
+@pytest.mark.asyncio
+async def test_order_sync_matches_expected_run_requires_both_state_and_run_id():
+    state = await read_order_sync(database(), "account", "one")
+
+    assert order_sync_matches_run(state, "10")
+    assert not order_sync_matches_run(state, "older")
+    assert not order_sync_matches_run(state, None)
+    assert not order_sync_matches_run(None, "10")
 
 
 @pytest.mark.asyncio

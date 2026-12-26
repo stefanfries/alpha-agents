@@ -46,7 +46,12 @@ from app.monitoring_context import (
     build_monitoring_input,
     resolve_monitoring_settings,
 )
-from app.order_sync import OrderSyncState, OrderSyncUnavailable, pending_buy_isins
+from app.order_sync import (
+    OrderSyncState,
+    OrderSyncUnavailable,
+    order_sync_matches_run,
+    pending_buy_isins,
+)
 from app.policies.screening_ranking import build_challenger_ranking
 from app.policies.trend_detection import TrendDetectionPolicyConfig
 from app.portfolio_context import build_portfolio_context
@@ -661,10 +666,7 @@ class Pipeline:
         snapshot = proposal.account_snapshot
         if snapshot and snapshot.source == "real":
             state, error = await self._read_order_sync(run)
-            if (
-                state is None
-                or state.run_id != snapshot.order_sync_run_id
-            ):
+            if not order_sync_matches_run(state, snapshot.order_sync_run_id):
                 snapshot.valuation_errors.append(error or "Broker order sync changed; restart Monitoring")
         risk_overrides = run.get("config_overrides", {}).get("risk", {})
         risk_config = settings.risk.model_dump() | risk_overrides
@@ -685,10 +687,7 @@ class Pipeline:
             assessment.approved_roll_trades = []
         elif snapshot_data["source"] == "real":
             state, error = await self._read_order_sync(run)
-            if (
-                state is None
-                or state.run_id != snapshot_data.get("order_sync_run_id")
-            ):
+            if not order_sync_matches_run(state, snapshot_data.get("order_sync_run_id")):
                 warnings.append(error or "Broker order sync changed; restart Monitoring before BUY orders")
                 assessment.approved_positions = []
                 assessment.approved_roll_trades = []

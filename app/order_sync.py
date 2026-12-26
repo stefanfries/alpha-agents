@@ -41,6 +41,17 @@ class OrderSyncState(BaseModel):
     orders: list[ActiveOrder] = Field(default_factory=list)
 
 
+def order_sync_matches_run(
+    state: OrderSyncState | None,
+    expected_run_id: object | None,
+) -> bool:
+    return (
+        state is not None
+        and expected_run_id is not None
+        and state.run_id == expected_run_id
+    )
+
+
 async def _latest(collection: Any, query: dict[str, Any]) -> dict[str, Any]:
     records = await collection.find(query).sort(
         [("sync_started_at", -1), ("_id", -1)]
