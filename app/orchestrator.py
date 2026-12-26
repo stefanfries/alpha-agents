@@ -5,7 +5,6 @@ from typing import Any
 import httpx
 from pymongo.errors import PyMongoError
 
-from app.agents.execution import TradeExecutionAgent
 from app.agents.monitoring import WarrantSnapshot
 from app.config import settings
 from app.depot_data import (
@@ -14,7 +13,7 @@ from app.depot_data import (
     fetch_order_sync,
     fetch_reentry_blocked_symbols,
 )
-from app.execution_order_safety import apply_execution_order_safety
+from app.execution_workflow import run_execution
 from app.models.market import Position
 from app.models.signals import (
     ExecutionPlan,
@@ -233,20 +232,7 @@ class Pipeline:
         return await run_risk(self, run)
 
     async def _run_execution(self, run: dict) -> ExecutionPlan:
-        assessment = RiskAssessment.model_validate(run["stages"]["risk"]["result"])
-        snapshot_data = (run.get("stages", {}).get("portfolio", {}).get("result") or {}).get("account_snapshot") or {}
-        state: OrderSyncState | None = None
-        error: str | None = None
-        if snapshot_data.get("source") == "real":
-            state, error = await self._read_order_sync(run)
-        warnings = apply_execution_order_safety(assessment, snapshot_data, state, error)
-        plan = await TradeExecutionAgent(
-            dry_run=settings.execution.dry_run,
-            min_trade_eur=settings.execution.min_trade_eur,
-            order_type=settings.execution.order_type,
-        ).run(assessment)
-        plan.warnings.extend(warnings)
-        return plan
+        return await run_execution(self, run)
 
 
 _pipeline = Pipeline()
