@@ -81,6 +81,7 @@ async def test_optional_red_regime_gate(regime_status, red_rule, expected):
 @pytest.mark.asyncio
 async def test_benchmark_history_survives_research_to_screening(monkeypatch):
     from app import orchestrator
+    from app import research_workflow
 
     bars = _benchmark_bars(-1)
 
@@ -104,7 +105,7 @@ async def test_benchmark_history_survives_research_to_screening(monkeypatch):
             )
 
     monkeypatch.setattr(orchestrator, "YFinanceTool", FakeYFinance)
-    monkeypatch.setattr(orchestrator, "ResearchAgent", FakeResearch)
+    monkeypatch.setattr(research_workflow, "ResearchAgent", FakeResearch)
     pipeline = orchestrator.Pipeline()
     run = {
         "execution_id": "test",

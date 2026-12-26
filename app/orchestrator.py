@@ -1,6 +1,5 @@
-import asyncio
 import logging
-from datetime import date, datetime, timezone
+from datetime import date
 from typing import Any, Literal
 
 import httpx
@@ -10,15 +9,11 @@ from app import warrant_availability
 from app.agents.execution import TradeExecutionAgent
 from app.agents.monitoring import MonitoringAgent, WarrantSnapshot
 from app.agents.portfolio import PortfolioConstructionAgent
-from app.agents.research import ResearchAgent, ResearchInput
 from app.agents.risk import RiskAgent
 from app.agents.screening import SecuritySelectionAgent
-from app.agents.universe import UniverseAgent, UniverseInput
 from app.agents.warrant_selection import WarrantSelectionAgent
 from app.config import resolve_warrant_selection_settings, settings
-from app.db import (
-    update_stage_progress,
-)
+from app.db import update_stage_progress
 from app.depot_data import (
     fetch_held_since,
     fetch_holdings,
@@ -59,8 +54,8 @@ from app.portfolio_order_safety import (
     prepare_portfolio_order_safety,
 )
 from app.tools.finhub import FinHubTool
-from app.tools.wikipedia import WikipediaIndexTool
 from app.tools.yfinance import YFinanceTool
+from app.research_workflow import run_research, run_universe, wake_finhub
 from app.warrant_snapshots import fetch_warrant_snapshots
 from app.warrant_underlyings import (
     fetch_warrant_underlying_map,
@@ -122,86 +117,13 @@ class Pipeline:
                 raise ValueError(f"Unknown stage: {stage!r}")
 
     async def _run_universe(self, run: dict) -> UniverseResult:
-        execution_id = run["execution_id"]
-        async with FinHubTool() as finhub, WikipediaIndexTool() as wikipedia:
-            await self._wake_finhub(execution_id, finhub, "universe")
-
-            async def on_universe_progress(done: int, total: int) -> None:
-                await update_stage_progress(execution_id, "universe", {
-                    "step": "instruments",
-                    "done": done,
-                    "total": total,
-                    "message": "Resolving instrument mappings…",
-                })
-
-            result = await UniverseAgent(
-                finhub=finhub,
-                wikipedia=wikipedia,
-                on_progress=on_universe_progress,
-            ).run(
-                UniverseInput(indices=run.get("indices", []))
-            )
-
-            # Warrant availability is only uncertain for ADRs — regular stocks
-            # reliably have warrants at comdirect, so only ADR ISINs are scanned.
-            adr_set = set(result.adr_isins)
-            adr_tickers = [t for t in result.tickers if t.isin in adr_set]
-
-            async def on_avail_progress(done: int, total: int) -> None:
-                await update_stage_progress(execution_id, "universe", {
-                    "step": "warrants", "done": done, "total": total,
-                })
-
-            await warrant_availability.scan(finhub, adr_tickers, on_avail_progress)
-            await update_stage_progress(execution_id, "universe", None)
-            return result
+        return await run_universe(run, self._wake_finhub)
 
     async def _wake_finhub(self, execution_id: str, finhub: FinHubTool, stage: str) -> None:
-        """Ping FinHub; if cold-start takes >3 s, surface a progress message."""
-        ping_task = asyncio.create_task(finhub.ping())
-        await asyncio.sleep(3)
-        if not ping_task.done():
-            await update_stage_progress(execution_id, stage, {
-                "message": "Waking up FinHub API (may take 30–60 s)…",
-                "waking_up_since": datetime.now(timezone.utc).isoformat(),
-            })
-            try:
-                await ping_task
-            except Exception:
-                pass
-            await update_stage_progress(execution_id, stage, None)
+        await wake_finhub(execution_id, finhub, stage)
 
     async def _run_research(self, run: dict) -> ResearchResult:
-        execution_id = run["execution_id"]
-        universe = UniverseResult.model_validate(run["stages"]["universe"]["result"])
-        total = len(universe.tickers)
-        _last: list[int] = [0]
-        batch = max(1, total // 20)
-
-        async def on_progress(step: str, done: int, total: int) -> None:
-            if step == "ohlcv" or done - _last[0] >= batch or done == total:
-                _last[0] = done
-                await update_stage_progress(execution_id, "research", {"step": step, "done": done, "total": total})
-
-        async with YFinanceTool() as yf:
-            result = await ResearchAgent(tool=yf, on_progress=on_progress).run(
-                ResearchInput(
-                    tickers=universe.tickers,
-                    lookback_days=settings.research.lookback_days,
-                    universe_source=universe.source,
-                )
-            )
-        # OHLCV bars are excluded from the stored document — 500+ tickers × 365 bars
-        # exceeds MongoDB's 16 MB BSON limit. Bars are re-fetched in the screening stage.
-        # The small benchmark series is retained for screening's configurable market gate.
-        return ResearchResult(
-            tickers=result.tickers,
-            bars={},
-            fundamentals=result.fundamentals,
-            benchmark_symbol=result.benchmark_symbol,
-            benchmark_bars=result.benchmark_bars,
-            market_regime=result.market_regime,
-        )
+        return await run_research(run)
 
     async def _run_screening(self, run: dict) -> SelectionResult:
         research = ResearchResult.model_validate(run["stages"]["research"]["result"])
