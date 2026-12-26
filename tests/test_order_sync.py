@@ -255,8 +255,10 @@ async def test_monitoring_blocks_entries_when_order_sync_is_unavailable(monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("confirmed, expected_buys", [("10", ["SAFE"]), ("older", [])])
-async def test_execution_rechecks_sync_and_blocks_conflicting_buys(monkeypatch, confirmed, expected_buys):
+@pytest.mark.parametrize("portfolio_sync_id, expected_buys", [("10", ["SAFE"]), ("older", [])])
+async def test_execution_rechecks_sync_and_blocks_conflicting_buys(
+    monkeypatch, portfolio_sync_id, expected_buys,
+):
     from decimal import Decimal
 
     from app.models.market import Ticker
@@ -285,10 +287,11 @@ async def test_execution_rechecks_sync_and_blocks_conflicting_buys(monkeypatch, 
         rejected_positions=[], risk_notes={},
     )
     run = {
-        "order_sync_confirmed_run_id": confirmed,
         "stages": {
             "risk": {"result": assessment.model_dump(mode="json")},
-            "portfolio": {"result": {"account_snapshot": {"source": "real", "order_sync_run_id": "10"}}},
+            "portfolio": {"result": {"account_snapshot": {
+                "source": "real", "order_sync_run_id": portfolio_sync_id,
+            }}},
         },
     }
     plan = await pipeline._run_execution(run)
@@ -319,7 +322,6 @@ async def test_real_execution_blocks_unknown_underlying_with_empty_order_book(mo
         rejected_positions=[], risk_notes={},
     )
     run = {
-        "order_sync_confirmed_run_id": "10",
         "stages": {
             "risk": {"result": assessment.model_dump(mode="json")},
             "portfolio": {"result": {"account_snapshot": {"source": "real", "order_sync_run_id": "10"}}},
@@ -331,12 +333,16 @@ async def test_real_execution_blocks_unknown_underlying_with_empty_order_book(mo
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("confirmed, expected", [("10", ["SAFE"]), (None, [])])
-async def test_real_portfolio_requires_confirmation_and_excludes_open_underlyings(monkeypatch, confirmed, expected):
+@pytest.mark.parametrize("monitoring_sync_id, expected", [("10", ["SAFE"]), ("older", [])])
+async def test_real_portfolio_rechecks_monitoring_sync_and_excludes_open_underlyings(
+    monkeypatch, monitoring_sync_id, expected,
+):
     from decimal import Decimal
 
     from app.models.market import Ticker
-    from app.models.signals import PortfolioAccountSnapshot, SelectedWarrant, WarrantSelectionResult
+    from app.models.signals import (
+        MonitoringResult, PortfolioAccountSnapshot, SelectedWarrant, WarrantSelectionResult,
+    )
     from app.orchestrator import Pipeline
 
     state = await read_order_sync(database(), "account", "one")
@@ -367,12 +373,19 @@ async def test_real_portfolio_requires_confirmation_and_excludes_open_underlying
             warrant_isin="W2", warrant_wkn="SAFE", score=1, rationale="test",
         ),
     ], skipped=[])
+    monitoring_state = state.model_copy(update={"run_id": monitoring_sync_id})
+    monitoring = MonitoringResult(
+        positions_to_sell=[], positions_to_keep=[], entry_candidates=[],
+        free_positions=2, excluded_symbols=[], order_sync=monitoring_state,
+    )
     run = {
-        "order_sync_confirmed_run_id": confirmed,
         "config_overrides": {"portfolio": {"max_positions": 2, "slippage_bps": 0}},
-        "stages": {"warrant_selection": {"result": selection.model_dump(mode="json")}},
+        "stages": {
+            "monitoring": {"result": monitoring.model_dump(mode="json")},
+            "warrant_selection": {"result": selection.model_dump(mode="json")},
+        },
     }
     proposal = await pipeline._run_portfolio(run)
     assert [position.ticker.symbol for position in proposal.new_positions] == expected
-    if confirmed is None:
-        assert "Confirm" in proposal.sizing_blocked_reason
+    if monitoring_sync_id != "10":
+        assert "changed since Monitoring" in proposal.sizing_blocked_reason

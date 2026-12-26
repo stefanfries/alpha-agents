@@ -282,6 +282,9 @@ When `restart(execution_id, from_stage, config_overrides)` is called:
 4. Call `_run_stage(execution_id, from_stage)`.
 
 Stages before `from_stage` are untouched — their approved results remain as inputs.
+For a real depot, restart from Monitoring after a Comdirect order change and successful
+depot sync. Monitoring captures the latest recorded broker-sync run ID; restarting from
+a later stage does not refresh that snapshot.
 
 ---
 

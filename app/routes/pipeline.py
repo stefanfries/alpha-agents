@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 import talib
-from fastapi import APIRouter, Form, HTTPException, Query, Request
+from fastapi import APIRouter, Form, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
@@ -423,7 +423,6 @@ async def approve_stage(
     execution_id: str,
     stage: str,
     kept: Annotated[list[str] | None, Form()] = None,
-    confirm_order_sync: Annotated[bool, Form()] = False,
 ) -> RedirectResponse:
     idx = STAGES.index(stage)
     if idx + 1 < len(STAGES):
@@ -434,18 +433,6 @@ async def approve_stage(
             f"stages.{next_stage}.status": "running",
             "status": "running",
         }
-        if stage == "monitoring":
-            confirmed_run = None
-            if confirm_order_sync:
-                execution = await executions_collection().find_one(
-                    {"execution_id": execution_id, "quant_system_id": qs_id}, _NO_ID,
-                )
-                result = ((execution or {}).get("stages", {}).get("monitoring") or {}).get("result") or {}
-                sync = result.get("order_sync") or {}
-                if not result.get("order_sync_required") or not sync.get("run_id"):
-                    raise HTTPException(status_code=409, detail="No verified order sync is available to confirm")
-                confirmed_run = sync["run_id"]
-            updates["order_sync_confirmed_run_id"] = confirmed_run
         await executions_collection().update_one(
             {"execution_id": execution_id},
             {"$set": updates},

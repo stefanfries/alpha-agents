@@ -195,17 +195,24 @@ independent.
 ### Real-depot order sync
 
 Monitoring reads the latest account attempt and active-order snapshot for every discovered
-depot from the MongoDB primary and displays the linked depot's sync times and fill status.
+depot from the MongoDB primary. Active BUY orders block conflicting entries and count
+toward occupied position slots.
 A `partial` account attempt caused by incomplete fills can still establish an active order
 book; fill history remains unavailable. No older successful attempt is substituted for a
 missing, failed, interrupted or ambiguous latest attempt. This integration does not analyze
 fills or submit orders.
 
-MongoDB cannot prove a later sync did not fail before recording an attempt. Before confirming
-the displayed run, the operator must check relevant GitHub Actions and local runs and MongoDB
-availability; if the outcome is uncertain, do not confirm. Trigger a new sync after order
-changes. No automatic snapshot-age limit is imposed, and balances, positions and order
-books are not atomic. Risk and Execution recheck the confirmed run.
+The sync run ID captured during Monitoring is a broker-sync ID, not the pipeline execution
+ID. Portfolio compares it with the latest recorded sync; Risk and Execution recheck that
+sync against the Portfolio snapshot. If the sync is unavailable or a newer sync is recorded
+after Monitoring, new BUY proposals are blocked until Monitoring is restarted.
+
+After changing orders in Comdirect, ensure the depot sync completes successfully, then
+restart from Monitoring. This refreshes the broker-sync snapshot and reruns Monitoring and
+all later stages; earlier stages are left unchanged. Restarting a later stage does not
+refresh Monitoring's snapshot. No manual sync confirmation or automatic snapshot-age limit
+is used, so the operator remains responsible for ensuring the Comdirect sync completed
+successfully. Balances, positions, and order books are not atomic.
 
 ### Asymmetric entry / exit logic
 

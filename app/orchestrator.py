@@ -492,14 +492,13 @@ class Pipeline:
             return result
         if any(not holding.ticker.isin for holding in holdings):
             return result.model_copy(update={
-                "order_sync_required": True,
                 "order_sync_error": "A held position lacks an ISIN; BUY proposals are blocked",
                 "entry_candidates": [], "free_positions": 0,
             })
         state, error = await self._read_order_sync(run)
         if state is None:
             return result.model_copy(update={
-                "order_sync_required": True, "order_sync_error": error,
+                "order_sync_error": error,
                 "entry_candidates": [], "free_positions": 0,
             })
         pending = pending_buy_isins(state, holdings)
@@ -512,7 +511,7 @@ class Pipeline:
             ticker.symbol for ticker in result.entry_candidates if ticker not in candidates
         }
         return result.model_copy(update={
-            "order_sync_required": True, "order_sync": state,
+            "order_sync": state,
             "free_positions": max(0, max_positions - len(holdings) - len(pending)),
             "excluded_symbols": sorted(excluded), "entry_candidates": candidates,
         })
@@ -635,8 +634,15 @@ class Pipeline:
             if settings.portfolio.sizing_method != "equal":
                 order_error = "Only equal sizing supports real-depot open-order safeguards"
                 order_state = None
-            if order_state and order_state.run_id != run.get("order_sync_confirmed_run_id"):
-                order_error = "Confirm the current broker sync in Monitoring before generating BUY proposals"
+            monitoring_result = (
+                run.get("stages", {}).get("monitoring", {}).get("result") or {}
+            )
+            monitoring_order_sync = monitoring_result.get("order_sync") or {}
+            monitoring_run_id = monitoring_order_sync.get("run_id")
+            if order_state and (
+                not monitoring_run_id or order_state.run_id != str(monitoring_run_id)
+            ):
+                order_error = "Broker order sync changed since Monitoring; restart Monitoring before generating BUY proposals"
                 order_state = None
             if any(not holding.ticker.isin for holding in current_holdings):
                 order_error = "A held position lacks an ISIN; BUY proposals are blocked"
@@ -834,7 +840,6 @@ class Pipeline:
             state, error = await self._read_order_sync(run)
             if (
                 state is None
-                or state.run_id != run.get("order_sync_confirmed_run_id")
                 or state.run_id != snapshot.order_sync_run_id
             ):
                 snapshot.valuation_errors.append(error or "Broker order sync changed; restart Monitoring")
@@ -859,7 +864,6 @@ class Pipeline:
             state, error = await self._read_order_sync(run)
             if (
                 state is None
-                or state.run_id != run.get("order_sync_confirmed_run_id")
                 or state.run_id != snapshot_data.get("order_sync_run_id")
             ):
                 warnings.append(error or "Broker order sync changed; restart Monitoring before BUY orders")

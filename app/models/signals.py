@@ -194,7 +194,6 @@ class MonitoringResult(BaseModel):
     unavailable_cash_eur: Decimal | None = None
     order_sync: OrderSyncState | None = None
     order_sync_error: str | None = None
-    order_sync_required: bool = False
     valuation_errors: list[str] = Field(default_factory=list)
     # Metadata for warrant selection integration
     keep_existing_isins: list[str] = Field(default_factory=list)  # ISINs where replacement was worse

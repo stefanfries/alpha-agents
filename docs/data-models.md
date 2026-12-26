@@ -387,7 +387,6 @@ Output of `MonitoringAgent`. Consumed by `WarrantSelectionAgent` (entry candidat
 | `unavailable_cash_eur` | `Decimal \| None` | Difference between total and available cash |
 | `order_sync` | `OrderSyncState \| None` | Validated real-depot order sync and active orders |
 | `order_sync_error` | `str \| None` | Reason the active order book cannot be used |
-| `order_sync_required` | `bool` | Whether the linked depot requires broker order validation |
 | `valuation_errors` | `list[str]` | Missing or invalid cash/quote valuation details shown in Monitoring |
 
 The monitoring UI derives its compact `Previous day` and `Since buy` EUR summaries

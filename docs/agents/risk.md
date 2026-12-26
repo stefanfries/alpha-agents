@@ -24,7 +24,7 @@ positions or sectors.
 - For virtual depots, evaluate post-trade exposure: remove planned closes and replace a
   roll incumbent only if both legs pass. For real depots, retain planned SELL positions
   and their sector exposure until they have actually been sold and synced.
-- Real-depot open BUYs count toward the position limit; the current confirmed order sync
+- Real-depot open BUYs count toward the position limit; the Monitoring order-sync run
   is checked again before Risk and Execution.
 - Reject only the BUY or paired ROLL that breaches a limit. Do not redistribute rejected
   amounts in this phase; they remain cash.
