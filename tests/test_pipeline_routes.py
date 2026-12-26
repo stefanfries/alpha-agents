@@ -229,6 +229,34 @@ async def test_restart_stage_clamps_tq_thresholds_and_handles_invalid(monkeypatc
     assert screening_cfg["policy_tq20_min"] == 0.0
 
 
+def test_screening_form_normalization_uses_defaults_and_sanitizes_non_finite_values():
+    from app.config import ScreeningSettings
+    from app.routes.pipeline_forms import build_screening_overrides
+
+    config = build_screening_overrides(
+        ScreeningSettings(),
+        ranking_metric="unsupported",
+        top_n="",
+        policy_tq60_min="nan",
+        policy_tq20_min="",
+        policy_tsi_new_min="inf",
+        policy_tsi_break_max="-inf",
+        policy_supertrend="on",
+        new_min_true="99",
+        policy_supertrend_break="on",
+        break_min_true="0",
+    )
+
+    assert config["top_n"] == ScreeningSettings().top_n
+    assert config["ranking_metric"] == ScreeningSettings().ranking_metric
+    assert config["policy_tq60_min"] == 0.05
+    assert config["policy_tq20_min"] == 0.0
+    assert config["policy_tsi_new_min"] == 25.0
+    assert config["policy_tsi_break_max"] == 20.0
+    assert config["new_min_true"] == 1
+    assert config["break_min_true"] == 1
+
+
 @pytest.mark.asyncio
 async def test_screening_stage_context_includes_config_defaults_and_run_overrides(monkeypatch):
     from starlette.requests import Request
