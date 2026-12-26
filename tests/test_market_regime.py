@@ -82,6 +82,7 @@ async def test_optional_red_regime_gate(regime_status, red_rule, expected):
 async def test_benchmark_history_survives_research_to_screening(monkeypatch):
     from app import orchestrator
     from app import research_workflow
+    from app import screening_workflow
 
     bars = _benchmark_bars(-1)
 
@@ -104,7 +105,7 @@ async def test_benchmark_history_survives_research_to_screening(monkeypatch):
                 tickers=[], bars={}, fundamentals={}, benchmark_symbol="^NDX", benchmark_bars=bars,
             )
 
-    monkeypatch.setattr(orchestrator, "YFinanceTool", FakeYFinance)
+    monkeypatch.setattr(screening_workflow, "YFinanceTool", FakeYFinance)
     monkeypatch.setattr(research_workflow, "ResearchAgent", FakeResearch)
     pipeline = orchestrator.Pipeline()
     run = {

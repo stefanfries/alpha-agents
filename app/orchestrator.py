@@ -10,7 +10,6 @@ from app.agents.execution import TradeExecutionAgent
 from app.agents.monitoring import MonitoringAgent, WarrantSnapshot
 from app.agents.portfolio import PortfolioConstructionAgent
 from app.agents.risk import RiskAgent
-from app.agents.screening import SecuritySelectionAgent
 from app.agents.warrant_selection import WarrantSelectionAgent
 from app.config import resolve_warrant_selection_settings, settings
 from app.db import update_stage_progress
@@ -54,8 +53,8 @@ from app.portfolio_order_safety import (
     prepare_portfolio_order_safety,
 )
 from app.tools.finhub import FinHubTool
-from app.tools.yfinance import YFinanceTool
 from app.research_workflow import run_research, run_universe, wake_finhub
+from app.screening_workflow import run_screening
 from app.warrant_snapshots import fetch_warrant_snapshots
 from app.warrant_underlyings import (
     fetch_warrant_underlying_map,
@@ -126,23 +125,7 @@ class Pipeline:
         return await run_research(run)
 
     async def _run_screening(self, run: dict) -> SelectionResult:
-        research = ResearchResult.model_validate(run["stages"]["research"]["result"])
-        async with YFinanceTool() as yf:
-            bars = await yf.fetch_ohlcv_batch(research.tickers, settings.research.lookback_days)
-        research_with_bars = ResearchResult(
-            tickers=research.tickers,
-            bars=bars,
-            fundamentals=research.fundamentals,
-            benchmark_symbol=research.benchmark_symbol,
-            benchmark_bars=research.benchmark_bars,
-            market_regime=research.market_regime,
-        )
-        overrides = run.get("config_overrides", {}).get("screening", {})
-        screening_cfg = settings.screening.model_copy(update=overrides)
-        result = await SecuritySelectionAgent(
-            settings=screening_cfg,
-        ).run(research_with_bars)
-        return result
+        return await run_screening(run)
 
     async def _run_warrant_selection(self, run: dict) -> WarrantSelectionResult:
         execution_id = run["execution_id"]
