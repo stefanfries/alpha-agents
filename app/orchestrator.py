@@ -49,6 +49,7 @@ from app.monitoring_context import (
 from app.order_sync import OrderSyncState, OrderSyncUnavailable, pending_buy_isins
 from app.policies.screening_ranking import build_challenger_ranking
 from app.policies.trend_detection import TrendDetectionPolicyConfig
+from app.portfolio_context import build_portfolio_context
 from app.portfolio_data import fetch_portfolio_account_snapshot
 from app.tools.finhub import FinHubTool
 from app.tools.wikipedia import WikipediaIndexTool
@@ -572,47 +573,15 @@ class Pipeline:
         warrant_result = WarrantSelectionResult.model_validate(
             run["stages"]["warrant_selection"]["result"]
         )
-        # Build SelectionResult for PortfolioAgent — each position is the warrant instrument
-        warrant_tickers = [
-            Ticker(symbol=w.warrant_wkn or w.warrant_isin, isin=w.warrant_isin, name=w.underlying.name)
-            for w in warrant_result.selected
-        ]
-        scores = {(w.warrant_wkn or w.warrant_isin): w.score for w in warrant_result.selected}
-        selection = SelectionResult(selected=warrant_tickers, scores=scores, rationale={})
-        roll_incumbent_isins = {
-            replacement.underlying.symbol: incumbent.warrant_isin
-            for replacement in warrant_result.roll_selected
-            if (incumbent := warrant_result.roll_incumbents.get(replacement.underlying.symbol))
-        }
-
+        portfolio_context = build_portfolio_context(run, warrant_result)
+        selection = portfolio_context.selection
         current_holdings = await self._fetch_holdings(run)
-        research_data = run.get("stages", {}).get("research", {}).get("result", {}) or {}
-        raw_fundamentals = research_data.get("fundamentals", {})
-        underlying_isins_by_symbol = {
-            ticker["symbol"]: ticker["isin"]
-            for ticker in research_data.get("tickers", [])
-            if ticker.get("symbol") and ticker.get("isin")
-        }
-        underlying_names_by_symbol = {
-            ticker["symbol"]: ticker["name"]
-            for ticker in research_data.get("tickers", [])
-            if ticker.get("symbol") and ticker.get("name")
-        }
-        sectors_by_underlying_isin = {
-            underlying_isins_by_symbol[symbol]: str(fundamentals["sector"])
-            for symbol, fundamentals in raw_fundamentals.items()
-            if (
-                symbol in underlying_isins_by_symbol
-                and isinstance(fundamentals, dict)
-                and fundamentals.get("sector")
-            )
-        }
         account_snapshot = await self._fetch_portfolio_account_snapshot(
             run,
             current_holdings,
-            sectors_by_underlying_isin,
-            underlying_isins_by_symbol,
-            underlying_names_by_symbol,
+            portfolio_context.sectors_by_underlying_isin,
+            portfolio_context.underlying_isins_by_symbol,
+            portfolio_context.underlying_names_by_symbol,
         )
         order_state: OrderSyncState | None = None
         order_error: str | None = None
@@ -655,13 +624,11 @@ class Pipeline:
                     Ticker(symbol=w.warrant_wkn or w.warrant_isin, isin=w.warrant_isin, name=w.underlying.name)
                     for w in selected
                 ]
-                selection = SelectionResult(selected=warrant_tickers, scores=scores, rationale={})
-        # Warrant ISINs that monitoring decided to keep — excluded from close_positions
-        kept_warrant_isins: set[str] = set()
-        monitoring_data = run.get("stages", {}).get("monitoring", {}).get("result")
-        if monitoring_data:
-            monitoring = MonitoringResult.model_validate(monitoring_data)
-            kept_warrant_isins = {p.warrant_isin for p in monitoring.positions_to_keep if p.warrant_isin}
+                selection = SelectionResult(
+                    selected=warrant_tickers,
+                    scores=portfolio_context.selection.scores,
+                    rationale={},
+                )
         portfolio_overrides = run.get("config_overrides", {}).get("portfolio", {})
         proposal = await PortfolioConstructionAgent(
             capital_eur=run.get("capital_eur", settings.portfolio.capital_eur),
@@ -669,21 +636,10 @@ class Pipeline:
             sizing_method=settings.portfolio.sizing_method,
             max_positions=self._portfolio_max_positions(run),
             slippage_bps=portfolio_overrides.get("slippage_bps", settings.portfolio.slippage_bps),
-            planned_metadata_by_isin={
-                warrant.warrant_isin: {
-                    "underlying_isin": warrant.underlying.isin or "",
-                    "underlying_symbol": warrant.underlying.symbol,
-                    "ask": warrant.ask,
-                    "reason": warrant.rationale,
-                    "sector": sectors_by_underlying_isin.get(warrant.underlying.isin or "", ""),
-                    "issuer_action": warrant.issuer_action,
-                    "issuer_no_fee_action": warrant.issuer_no_fee_action,
-                }
-                for warrant in [*warrant_result.selected, *warrant_result.roll_selected]
-            },
-            kept_warrant_isins=kept_warrant_isins,
+            planned_metadata_by_isin=portfolio_context.planned_metadata_by_isin,
+            kept_warrant_isins=portfolio_context.kept_warrant_isins,
             roll_replacements=warrant_result.roll_selected,
-            roll_incumbent_isins=roll_incumbent_isins,
+            roll_incumbent_isins=portfolio_context.roll_incumbent_isins,
             account_snapshot=account_snapshot,
             pending_buy_isins=set(account_snapshot.pending_buy_isins),
             use_planned_sale_proceeds=account_snapshot.source != "real",

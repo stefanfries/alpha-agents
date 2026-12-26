@@ -65,6 +65,8 @@ Unused or risk-rejected allocations remain cash; they are not redistributed.
 
 The orchestrator fetches cash and warrant quotes; `app/portfolio_valuation.py`
 validates those quotes and builds the bid-valued account snapshot and NAV.
+`app/portfolio_context.py` assembles selected-warrant, incumbent-roll, research metadata,
+kept-position, and planned-warrant metadata for Portfolio Construction.
 
 Per-order fees are computed by `app/policies/transaction_costs.py`:
 
