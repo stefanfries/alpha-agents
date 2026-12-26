@@ -21,6 +21,7 @@ def test_risk_sector_cap_defaults_to_thirty_percent():
 @pytest.mark.asyncio
 async def test_run_risk_uses_persisted_risk_and_position_count_overrides(monkeypatch):
     from app import orchestrator as orchestrator_module
+    from app import risk_workflow
 
     captured: dict = {}
 
@@ -32,7 +33,7 @@ async def test_run_risk_uses_persisted_risk_and_position_count_overrides(monkeyp
             captured["proposal"] = proposal
             return proposal
 
-    monkeypatch.setattr(orchestrator_module, "RiskAgent", FakeRiskAgent)
+    monkeypatch.setattr(risk_workflow, "RiskAgent", FakeRiskAgent)
     proposal = PortfolioProposal(positions=[], target_weights={})
     run = {
         "config_overrides": {

@@ -7,7 +7,6 @@ from pymongo.errors import PyMongoError
 
 from app.agents.execution import TradeExecutionAgent
 from app.agents.monitoring import WarrantSnapshot
-from app.agents.risk import RiskAgent
 from app.config import settings
 from app.depot_data import (
     fetch_held_since,
@@ -29,14 +28,11 @@ from app.models.signals import (
     UniverseResult,
     WarrantSelectionResult,
 )
-from app.order_sync import (
-    OrderSyncState,
-    OrderSyncUnavailable,
-    order_sync_matches_run,
-)
+from app.order_sync import OrderSyncState, OrderSyncUnavailable
 from app.pipeline_lifecycle import run_pipeline_stage
 from app.portfolio_data import fetch_portfolio_account_snapshot
 from app.portfolio_workflow import run_portfolio
+from app.risk_workflow import run_risk
 from app.tools.finhub import FinHubTool
 from app.research_workflow import run_research, run_universe, wake_finhub
 from app.screening_workflow import run_screening
@@ -234,20 +230,7 @@ class Pipeline:
         return await fetch_holdings(run)
 
     async def _run_risk(self, run: dict) -> RiskAssessment:
-        proposal = PortfolioProposal.model_validate(run["stages"]["portfolio"]["result"])
-        snapshot = proposal.account_snapshot
-        if snapshot and snapshot.source == "real":
-            state, error = await self._read_order_sync(run)
-            if not order_sync_matches_run(state, snapshot.order_sync_run_id):
-                snapshot.valuation_errors.append(error or "Broker order sync changed; restart Monitoring")
-        risk_overrides = run.get("config_overrides", {}).get("risk", {})
-        risk_config = settings.risk.model_dump() | risk_overrides
-        return await RiskAgent(
-            max_position_multiple=risk_config["max_position_multiple"],
-            max_sector_weight=risk_config["max_sector_weight"],
-            max_positions=self._portfolio_max_positions(run),
-            quote_max_age_hours=settings.portfolio.quote_max_age_hours,
-        ).run(proposal)
+        return await run_risk(self, run)
 
     async def _run_execution(self, run: dict) -> ExecutionPlan:
         assessment = RiskAssessment.model_validate(run["stages"]["risk"]["result"])
