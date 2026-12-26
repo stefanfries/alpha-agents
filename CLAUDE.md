@@ -142,7 +142,7 @@ See `docs/` for architecture decisions and agent specs:
 
 | Setting | Default | Notes |
 | ------- | ------- | ----- |
-| `execution_dry_run` | `True` | **Never submits live orders unless explicitly set to False** |
+| `execution_dry_run` | `True` | Execution generates an order plan only; broker submission is not implemented |
 | `portfolio_capital_eur` | `10_000.0` | Set in `.env` |
 | `screening_top_n` | `20` | Max tickers selected |
 

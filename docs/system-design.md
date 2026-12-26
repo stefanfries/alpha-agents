@@ -130,5 +130,5 @@ Deployed as a FastAPI web application to Azure Container Apps (consistent with s
 - **No shared mutable state**: Agents communicate only via immutable Pydantic models
 - **Secrets via `.env`**: No credentials in code or git history
 - **Auditability**: Every agent logs its input and output; all intermediate results are persisted to MongoDB Atlas
-- **Dry-run default**: `execution_dry_run=True` prevents accidental live orders
+- **No broker submission path**: Execution generates an order plan only; `execution_dry_run` controls logging
 - **One warrant per underlying**: The portfolio holds at most one Call Warrant per selected stock

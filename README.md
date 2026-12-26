@@ -144,6 +144,6 @@ on it alone to prevent external access in those cases.
 
 ## Safety defaults
 
-- `EXECUTION_DRY_RUN=true` — no live orders are submitted unless explicitly disabled
+- `EXECUTION_DRY_RUN=true` — Execution generates an order plan only; broker submission is not implemented
 - `HITL_MODE=true` — the pipeline pauses after every stage for human review
 - Comdirect requires 2FA — autonomous order submission is not supported; orders are reviewed and placed manually

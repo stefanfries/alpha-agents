@@ -88,6 +88,9 @@ class TradeExecutionAgent(Agent[RiskAssessment, ExecutionPlan]):
         if self._dry_run:
             logger.info("[DRY RUN] Would submit %d orders (not sent to broker)", len(orders))
         else:
-            logger.info("Submitting %d orders to broker", len(orders))
+            logger.warning(
+                "Broker submission is not implemented; generated %d orders only",
+                len(orders),
+            )
 
         return ExecutionPlan(orders=orders, skipped=skipped)

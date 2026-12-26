@@ -62,6 +62,18 @@ from app.warrant_underlyings import (
 
 logger = logging.getLogger(__name__)
 
+PIPELINE_STAGES = (
+    "universe",
+    "research",
+    "screening",
+    "monitoring",
+    "warrant_selection",
+    "portfolio",
+    "risk",
+    "execution",
+)
+
+
 class Pipeline:
     @staticmethod
     def _screening_market_gate(run: dict, screening: SelectionResult) -> MarketGate:
@@ -97,14 +109,32 @@ class Pipeline:
             return
         try:
             result = await self._dispatch(stage, run)
+            hitl_mode = run.get("hitl_mode", True)
+            updates = {
+                f"stages.{stage}.result": result.model_dump(mode="json"),
+                f"stages.{stage}.status": "awaiting_review" if hitl_mode else "approved",
+                "current_stage": stage,
+            }
+            if hitl_mode:
+                updates["status"] = "awaiting_review"
+            else:
+                next_index = PIPELINE_STAGES.index(stage) + 1
+                if next_index < len(PIPELINE_STAGES):
+                    next_stage = PIPELINE_STAGES[next_index]
+                    updates.update({
+                        "current_stage": next_stage,
+                        f"stages.{next_stage}.status": "running",
+                        "status": "running",
+                    })
+                else:
+                    next_stage = None
+                    updates["status"] = "complete"
             await coll.update_one(
                 {"execution_id": execution_id},
-                {"$set": {
-                    f"stages.{stage}.result": result.model_dump(mode="json"),
-                    f"stages.{stage}.status": "awaiting_review",
-                    "status": "awaiting_review",
-                }},
+                {"$set": updates},
             )
+            if not hitl_mode and next_stage:
+                await self.run_stage(execution_id, next_stage)
         except Exception:
             tb = traceback.format_exc()
             logger.exception("Stage %r failed for execution %s", stage, execution_id)

@@ -84,5 +84,5 @@ HTMX is loaded from the CDN in the base template and requires no `uv add` step.
 - ADR-005's CLI HITL checkpoint protocol is superseded; the `_checkpoint()` logic in the orchestrator is replaced by HTTP endpoints
 - The deployment unit expands: the pipeline is no longer a standalone CLI script (`main.py`) but a FastAPI application (`app/main.py`) that also exposes the web UI
 - This aligns with the existing `fastapi-azure-container-app` deployment pattern used in sibling projects
-- The `execution_dry_run=True` default and all safety constraints from ADR-005 are unchanged — the web UI adds a confirmation step before the execution stage
+- The web UI adds HITL review checkpoints; disabling HITL auto-advances the pipeline but Execution still only generates an order plan and does not submit to a broker
 - A future ADR should address authentication (who can access the web UI in production)

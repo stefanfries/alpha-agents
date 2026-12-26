@@ -3,6 +3,58 @@ import pytest
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("form_data", "expected_hitl"),
+    [
+        ({"hitl_mode": ["false"]}, False),
+        ({"hitl_mode": ["false", "true"]}, True),
+    ],
+)
+async def test_execution_form_respects_hitl_checkbox(monkeypatch, form_data, expected_hitl):
+    import httpx
+    from fastapi import FastAPI
+
+    from app.routes import pipeline as pipeline_module
+    from app.routes.pipeline import router
+
+    class FakeQuantSystems:
+        async def find_one(self, _query, _projection):
+            return {
+                "indices": ["DAX"],
+                "capital_eur": 10_000,
+                "config_overrides": {},
+            }
+
+    class FakeExecutions:
+        async def insert_one(self, document):
+            self.document = document
+
+    class FakePipeline:
+        async def run_stage(self, _execution_id, _stage):
+            return None
+
+    executions = FakeExecutions()
+    monkeypatch.setattr(pipeline_module, "quant_systems_collection", FakeQuantSystems)
+    monkeypatch.setattr(pipeline_module, "executions_collection", lambda: executions)
+    monkeypatch.setattr(pipeline_module, "get_pipeline", lambda: FakePipeline())
+    monkeypatch.setattr(pipeline_module, "_fire", lambda coro: coro.close())
+    application = FastAPI()
+    application.include_router(router)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=application),
+        base_url="http://test",
+    ) as client:
+        response = await client.post(
+            "/quant-systems/qs1/executions",
+            data=form_data,
+        )
+
+    assert response.status_code == 303
+    assert executions.document["hitl_mode"] is expected_hitl
+
+
+@pytest.mark.asyncio
 async def test_monitoring_approval_does_not_require_order_sync_confirmation(monkeypatch):
     from app.routes import pipeline as pipeline_module
 

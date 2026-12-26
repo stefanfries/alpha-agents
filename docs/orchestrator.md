@@ -325,13 +325,14 @@ of a CLI script.
 
 ## Autonomous mode
 
-When `hitl_mode=False`, the pipeline runs all stages without pausing. Each stage is
-auto-approved immediately after completion. This is intended for scheduled/unattended
-runs. All stage results are still persisted to MongoDB for post-run review.
+When `hitl_mode=False`, each completed stage is auto-approved and the next stage starts
+immediately. All stage results are still persisted to MongoDB; after Execution, the run is
+marked complete.
 
-The pipeline logs a warning at startup if `execution_dry_run=False` and
-`hitl_mode=False` simultaneously — this combination would result in live orders
-without human review.
+Execution currently generates and persists an `ExecutionPlan` only. It does not submit
+orders to Comdirect, regardless of `execution_dry_run`. That setting controls dry-run
+logging; setting it to false does not enable live trading. Any future broker submission
+capability requires a separate implementation and explicit safety design.
 
 ---
 
