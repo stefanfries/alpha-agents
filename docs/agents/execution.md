@@ -28,6 +28,10 @@ None — order submission to Comdirect requires interactive 2FA authentication p
 4. Return the `ExecutionPlan`; orders are not submitted to a broker
 5. In HITL mode, display the plan for review; the user places SELL orders before BUY orders manually via Comdirect web or mobile app
 
+The pipeline applies final account-source and active-order safeguards before calling the
+agent. These checks are isolated in `app/execution_order_safety.py`; order-sync reads remain
+in the orchestrator.
+
 ## Configuration (via `config.py`)
 
 | Parameter | Default | Description |

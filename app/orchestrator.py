@@ -27,6 +27,7 @@ from app.depot_data import (
     fetch_order_sync,
     fetch_reentry_blocked_symbols,
 )
+from app.execution_order_safety import apply_execution_order_safety
 from app.models.market import Position
 from app.models.signals import (
     ExecutionPlan,
@@ -680,38 +681,11 @@ class Pipeline:
     async def _run_execution(self, run: dict) -> ExecutionPlan:
         assessment = RiskAssessment.model_validate(run["stages"]["risk"]["result"])
         snapshot_data = (run.get("stages", {}).get("portfolio", {}).get("result") or {}).get("account_snapshot") or {}
-        warnings: list[str] = []
-        if snapshot_data.get("source") not in {"real", "virtual"}:
-            warnings.append("Account source is unavailable; BUY orders are blocked")
-            assessment.approved_positions = []
-            assessment.approved_roll_trades = []
-        elif snapshot_data["source"] == "real":
+        state: OrderSyncState | None = None
+        error: str | None = None
+        if snapshot_data.get("source") == "real":
             state, error = await self._read_order_sync(run)
-            if not order_sync_matches_run(state, snapshot_data.get("order_sync_run_id")):
-                warnings.append(error or "Broker order sync changed; restart Monitoring before BUY orders")
-                assessment.approved_positions = []
-                assessment.approved_roll_trades = []
-            else:
-                blocked_underlyings = {order.underlying_isin for order in state.orders}
-                old_count = len(assessment.approved_positions) + len(assessment.approved_roll_trades)
-                assessment.approved_positions = [
-                    position for position in assessment.approved_positions
-                    if position.underlying_isin and position.underlying_isin not in blocked_underlyings
-                ]
-                assessment.approved_roll_trades = [
-                    roll for roll in assessment.approved_roll_trades
-                    if roll.replacement.underlying_isin
-                    and roll.replacement.underlying_isin not in blocked_underlyings
-                ]
-                if len(assessment.approved_positions) + len(assessment.approved_roll_trades) != old_count:
-                    warnings.append("BUY orders were blocked because of active orders or unresolved underlyings")
-                active_isins = {order.isin for order in state.orders}
-                if any(position.ticker.isin in active_isins for position in assessment.close_positions):
-                    assessment.close_positions = [
-                        position for position in assessment.close_positions
-                        if position.ticker.isin not in active_isins
-                    ]
-                    warnings.append("An order was suppressed because an order is already active for that warrant")
+        warnings = apply_execution_order_safety(assessment, snapshot_data, state, error)
         plan = await TradeExecutionAgent(
             dry_run=settings.execution.dry_run,
             min_trade_eur=settings.execution.min_trade_eur,
