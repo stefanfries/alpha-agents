@@ -27,7 +27,7 @@ from app.depot_data import (
     fetch_order_sync,
     fetch_reentry_blocked_symbols,
 )
-from app.models.market import Position, Ticker
+from app.models.market import Position
 from app.models.signals import (
     ExecutionPlan,
     MarketGate,
@@ -51,6 +51,10 @@ from app.policies.screening_ranking import build_challenger_ranking
 from app.policies.trend_detection import TrendDetectionPolicyConfig
 from app.portfolio_context import build_portfolio_context
 from app.portfolio_data import fetch_portfolio_account_snapshot
+from app.portfolio_order_safety import (
+    apply_portfolio_proposal_safeguards,
+    prepare_portfolio_order_safety,
+)
 from app.tools.finhub import FinHubTool
 from app.tools.wikipedia import WikipediaIndexTool
 from app.tools.yfinance import YFinanceTool
@@ -587,48 +591,19 @@ class Pipeline:
         order_error: str | None = None
         if account_snapshot.source == "real":
             order_state, order_error = await self._read_order_sync(run)
-            if settings.portfolio.sizing_method != "equal":
-                order_error = "Only equal sizing supports real-depot open-order safeguards"
-                order_state = None
-            monitoring_result = (
-                run.get("stages", {}).get("monitoring", {}).get("result") or {}
+            order_safety = prepare_portfolio_order_safety(
+                run=run,
+                sizing_method=settings.portfolio.sizing_method,
+                current_holdings=current_holdings,
+                account_snapshot=account_snapshot,
+                warrant_result=warrant_result,
+                selection=selection,
+                order_state=order_state,
+                order_error=order_error,
             )
-            monitoring_order_sync = monitoring_result.get("order_sync") or {}
-            monitoring_run_id = monitoring_order_sync.get("run_id")
-            if order_state and (
-                not monitoring_run_id or order_state.run_id != str(monitoring_run_id)
-            ):
-                order_error = "Broker order sync changed since Monitoring; restart Monitoring before generating BUY proposals"
-                order_state = None
-            if any(not holding.ticker.isin for holding in current_holdings):
-                order_error = "A held position lacks an ISIN; BUY proposals are blocked"
-                order_state = None
-            if any(not holding.underlying_isin for holding in account_snapshot.holdings):
-                order_error = "A held position has no verified underlying; BUY proposals are blocked"
-                order_state = None
-            if order_state is None and not order_error:
-                order_error = "Broker order sync is unavailable; BUY proposals are blocked"
-            if order_error:
-                account_snapshot.valuation_errors.append(order_error)
-            if order_state:
-                account_snapshot.order_sync_run_id = order_state.run_id
-                account_snapshot.pending_buy_isins = sorted(pending_buy_isins(order_state, current_holdings))
-                blocked_underlyings = {
-                    order.underlying_isin for order in order_state.orders
-                } | {holding.underlying_isin for holding in account_snapshot.holdings}
-                selected = [
-                    warrant for warrant in warrant_result.selected
-                    if warrant.underlying.isin and warrant.underlying.isin not in blocked_underlyings
-                ]
-                warrant_tickers = [
-                    Ticker(symbol=w.warrant_wkn or w.warrant_isin, isin=w.warrant_isin, name=w.underlying.name)
-                    for w in selected
-                ]
-                selection = SelectionResult(
-                    selected=warrant_tickers,
-                    scores=portfolio_context.selection.scores,
-                    rationale={},
-                )
+            order_state = order_safety.order_state
+            order_error = order_safety.order_error
+            selection = order_safety.selection
         portfolio_overrides = run.get("config_overrides", {}).get("portfolio", {})
         proposal = await PortfolioConstructionAgent(
             capital_eur=run.get("capital_eur", settings.portfolio.capital_eur),
@@ -645,26 +620,13 @@ class Pipeline:
             use_planned_sale_proceeds=account_snapshot.source != "real",
         ).run(selection)
         if account_snapshot.source == "real":
-            if order_state is None or account_snapshot.valuation_errors:
-                proposal.positions = []
-                proposal.new_positions = []
-                proposal.roll_trades = []
-                proposal.target_weights = {}
-                proposal.sizing_blocked_reason = order_error or "Account valuation is incomplete; BUY proposals are blocked"
-            else:
-                active_isins = {order.isin for order in order_state.orders}
-                if any(position.ticker.isin in active_isins for position in proposal.close_positions):
-                    proposal.close_positions = [
-                        position for position in proposal.close_positions
-                        if position.ticker.isin not in active_isins
-                    ]
-                    proposal.warnings.append(
-                        "A SELL proposal was suppressed because an order is already active for that warrant"
-                    )
-            if warrant_result.roll_selected:
-                proposal.warnings.append(
-                    "Real-depot rolls require the incumbent sale to complete before proposing the replacement BUY"
-                )
+            proposal = apply_portfolio_proposal_safeguards(
+                proposal,
+                account_snapshot=account_snapshot,
+                order_state=order_state,
+                order_error=order_error,
+                warrant_result=warrant_result,
+            )
         return proposal
 
     async def _fetch_portfolio_account_snapshot(
