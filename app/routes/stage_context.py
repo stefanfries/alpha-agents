@@ -9,7 +9,8 @@ from app.models.signals import (
     SelectionResult,
     WarrantSelectionResult,
 )
-from app.orchestrator import PIPELINE_STAGES, get_pipeline
+from app.orchestrator import get_pipeline
+from app.pipeline_lifecycle import PIPELINE_STAGES
 from app.policies.screening_ranking import build_screening_ranks
 from app.policies.trend_detection import TrendDetectionPolicyConfig
 from app.portfolio_review import build_portfolio_action_tables

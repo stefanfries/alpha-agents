@@ -6,7 +6,8 @@ import pytest
 from app.agents.execution import TradeExecutionAgent
 from app.models.market import Ticker
 from app.models.signals import ExecutionPlan, PlannedPosition
-from app.orchestrator import PIPELINE_STAGES, Pipeline
+from app.orchestrator import Pipeline
+from app.pipeline_lifecycle import PIPELINE_STAGES
 
 
 @pytest.mark.asyncio
@@ -60,7 +61,7 @@ async def test_non_hitl_pipeline_auto_approves_each_stage_and_completes(monkeypa
                 target[parts[-1]] = value
 
     collection = FakeCollection()
-    monkeypatch.setattr("app.orchestrator.executions_collection", lambda: collection)
+    monkeypatch.setattr("app.pipeline_lifecycle.executions_collection", lambda: collection)
     pipeline = Pipeline()
     dispatched: list[str] = []
 
@@ -110,7 +111,7 @@ async def test_hitl_pipeline_pauses_after_each_stage_by_default(monkeypatch, hit
                 target[parts[-1]] = value
 
     collection = FakeCollection()
-    monkeypatch.setattr("app.orchestrator.executions_collection", lambda: collection)
+    monkeypatch.setattr("app.pipeline_lifecycle.executions_collection", lambda: collection)
     pipeline = Pipeline()
     dispatched: list[str] = []
 
@@ -125,6 +126,40 @@ async def test_hitl_pipeline_pauses_after_each_stage_by_default(monkeypatch, hit
     assert collection.run["stages"][PIPELINE_STAGES[0]]["status"] == "awaiting_review"
     assert collection.run["stages"][PIPELINE_STAGES[1]]["status"] == "pending"
     assert collection.run["status"] == "awaiting_review"
+
+
+@pytest.mark.asyncio
+async def test_failed_stage_persists_error_state(monkeypatch):
+    class FakeCollection:
+        def __init__(self) -> None:
+            self.run = {
+                "execution_id": "execution-1",
+                "stages": {"universe": {"status": "running"}},
+            }
+
+        async def find_one(self, _query: dict) -> dict:
+            return deepcopy(self.run)
+
+        async def update_one(self, _query: dict, update: dict) -> None:
+            self.update = update
+
+    collection = FakeCollection()
+    monkeypatch.setattr(
+        "app.pipeline_lifecycle.executions_collection", lambda: collection
+    )
+    pipeline = Pipeline()
+
+    async def fail_dispatch(_stage: str, _run: dict):
+        raise RuntimeError("test stage failure")
+
+    monkeypatch.setattr(pipeline, "_dispatch", fail_dispatch)
+
+    await pipeline.run_stage("execution-1", "universe")
+
+    updates = collection.update["$set"]
+    assert updates["stages.universe.status"] == "error"
+    assert "RuntimeError: test stage failure" in updates["stages.universe.error"]
+    assert updates["status"] == "error"
 
 
 @pytest.mark.asyncio

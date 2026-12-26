@@ -2,9 +2,9 @@
 
 ## Responsibility
 
-`Pipeline` manages the full lifecycle of a pipeline run: stage sequencing, per-stage
-result persistence to MongoDB Atlas, HITL checkpoint pausing, config override application,
-and restart-from-stage logic. It is the sole entry point for starting and advancing runs.
+`Pipeline` dispatches each stage to its stage-specific agent workflow. The lifecycle
+functions in `app/pipeline_lifecycle.py` persist execution transitions, schedule stages,
+handle HITL approvals and restarts, and run stages through `Pipeline.run_stage`.
 
 ## Stage sequence
 
@@ -28,22 +28,21 @@ log messages throughout the system.
 
 ## Execution model
 
-Each stage is triggered by an explicit HTTP call — either from the web UI (user approves)
-or from the orchestrator itself (auto-approve in non-HITL mode). The pipeline is **not**
-a long-running async process; it executes one stage per HTTP request and persists its
-result before returning. This makes the system resilient to process restarts (Azure
-Container Apps scale-to-zero) between HITL reviews.
+An execution is started or advanced by a background task scheduled from the web UI or
+pipeline lifecycle. Each stage persists its result before pausing or advancing, which
+makes the system resilient to process restarts between HITL reviews.
 
 ```text
 POST /quant-systems/{qs_id}/executions          → create execution document, trigger stage "universe"
-stage completes                    → persist result, set status "awaiting_review", return
-POST …/stages/universe/approve                 → trigger stage "research"
+stage completes (HITL on)           → persist result, set status "awaiting_review"
+POST …/stages/universe/approve       → trigger stage "research"
 ...
 POST …/stages/execution/approve    → mark run "complete"
 ```
 
-In non-HITL mode, the orchestrator calls `_advance()` immediately after each stage
-completes, without waiting for an HTTP approve.
+With HITL disabled, the lifecycle runner marks each completed stage approved, starts the
+next stage, and recursively runs it without waiting for an HTTP approval. The final stage
+marks the execution complete.
 
 ---
 
@@ -143,22 +142,17 @@ class Pipeline:
 
 ## Stage execution internals
 
-When `_run_stage(execution_id, stage_name)` is called:
+When `Pipeline.run_stage(execution_id, stage_name)` is called:
 
-1. Set `stages.{stage_name}.status = "running"` and `run.status = "running"` in MongoDB.
-2. Build the per-run config: merge global `settings` with `run.config_overrides`.
-3. Instantiate the agent for this stage with the merged config.
-4. Read the previous stage's result from `stages.{prev_stage}.result` in the run document.
-   Deserialise from dict to the appropriate Pydantic input model.
-5. Run the agent: `result = await agent.run(input_model)`.
-6. Write `stages.{stage_name}.result = result.model_dump()` and
-   `stages.{stage_name}.completed_at = now()` to MongoDB.
-7. If HITL mode: set `stages.{stage_name}.status = "awaiting_review"`,
-   `run.status = "awaiting_review"`, `run.current_stage = stage_name`. Return.
-8. If non-HITL mode: set `stages.{stage_name}.status = "approved"`. Call `_advance(execution_id)`.
-
-`_advance(execution_id)` finds the next `pending` stage in the sequence and calls
-`_run_stage(execution_id, next_stage)`, or marks the execution `complete` if no stages remain.
+1. `Pipeline.run_stage` delegates lifecycle work to `run_pipeline_stage` in
+   `app/pipeline_lifecycle.py`.
+2. The lifecycle runner loads the execution and dispatches the named stage through
+   `Pipeline._dispatch`.
+3. On success, it persists `result.model_dump(mode="json")` and sets the stage status.
+   HITL runs pause with `awaiting_review`; non-HITL runs start and execute the next stage.
+4. The final non-HITL stage marks the execution `complete`.
+5. On dispatch or persistence errors, the current stage and execution are marked `error`,
+   and the traceback is stored on the stage.
 
 ---
 
