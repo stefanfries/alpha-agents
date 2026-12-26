@@ -2,6 +2,7 @@ from datetime import date, timedelta
 
 import pytest
 
+from app import warrant_selection_workflow
 from app.agents.warrant_selection import WarrantSelectionAgent
 from app.models.market import Ticker
 from app.models.signals import (
@@ -61,9 +62,9 @@ async def test_run_warrant_selection_uses_maturity_override(monkeypatch):
     async def fake_overrides_map() -> dict[str, str]:
         return {}
 
-    monkeypatch.setattr(orchestrator_module, "WarrantSelectionAgent", FakeAgent)
-    monkeypatch.setattr(orchestrator_module, "FinHubTool", FakeFinHub)
-    monkeypatch.setattr(orchestrator_module.warrant_availability, "overrides_map", fake_overrides_map)
+    monkeypatch.setattr(warrant_selection_workflow, "WarrantSelectionAgent", FakeAgent)
+    monkeypatch.setattr(warrant_selection_workflow, "FinHubTool", FakeFinHub)
+    monkeypatch.setattr(warrant_selection_workflow.warrant_availability, "overrides_map", fake_overrides_map)
     monkeypatch.setattr(pipeline, "_wake_finhub", fake_wake)
 
     run = {
@@ -149,9 +150,9 @@ async def test_run_warrant_selection_honors_configured_spread_without_clamp(monk
     async def fake_overrides_map() -> dict[str, str]:
         return {}
 
-    monkeypatch.setattr(orchestrator_module, "WarrantSelectionAgent", FakeAgent)
-    monkeypatch.setattr(orchestrator_module, "FinHubTool", FakeFinHub)
-    monkeypatch.setattr(orchestrator_module.warrant_availability, "overrides_map", fake_overrides_map)
+    monkeypatch.setattr(warrant_selection_workflow, "WarrantSelectionAgent", FakeAgent)
+    monkeypatch.setattr(warrant_selection_workflow, "FinHubTool", FakeFinHub)
+    monkeypatch.setattr(warrant_selection_workflow.warrant_availability, "overrides_map", fake_overrides_map)
     monkeypatch.setattr(pipeline, "_wake_finhub", fake_wake)
 
     run = {
@@ -315,10 +316,10 @@ async def test_warrant_challengers_use_monitoring_ranks_within_screened_pool(
         progress_updates.append((execution_id, stage, progress))
 
     pipeline = orchestrator_module.Pipeline()
-    monkeypatch.setattr(orchestrator_module, "WarrantSelectionAgent", FakeAgent)
-    monkeypatch.setattr(orchestrator_module, "FinHubTool", FakeFinHub)
-    monkeypatch.setattr(orchestrator_module.warrant_availability, "overrides_map", fake_overrides)
-    monkeypatch.setattr(orchestrator_module, "update_stage_progress", fake_update_stage_progress)
+    monkeypatch.setattr(warrant_selection_workflow, "WarrantSelectionAgent", FakeAgent)
+    monkeypatch.setattr(warrant_selection_workflow, "FinHubTool", FakeFinHub)
+    monkeypatch.setattr(warrant_selection_workflow.warrant_availability, "overrides_map", fake_overrides)
+    monkeypatch.setattr(warrant_selection_workflow, "update_stage_progress", fake_update_stage_progress)
     monkeypatch.setattr(pipeline, "_wake_finhub", fake_wake)
     run = {
         "execution_id": "challengers",
@@ -434,9 +435,9 @@ async def test_blocked_market_gate_searches_only_advisory_challengers(monkeypatc
 
     pipeline = orchestrator_module.Pipeline()
     monkeypatch.setattr(WarrantSelectionAgent, "_pick_best", fake_pick_best)
-    monkeypatch.setattr(orchestrator_module, "FinHubTool", FakeFinHub)
-    monkeypatch.setattr(orchestrator_module.warrant_availability, "overrides_map", fake_overrides)
-    monkeypatch.setattr(orchestrator_module, "update_stage_progress", fake_progress)
+    monkeypatch.setattr(warrant_selection_workflow, "FinHubTool", FakeFinHub)
+    monkeypatch.setattr(warrant_selection_workflow.warrant_availability, "overrides_map", fake_overrides)
+    monkeypatch.setattr(warrant_selection_workflow, "update_stage_progress", fake_progress)
     monkeypatch.setattr(pipeline, "_wake_finhub", fake_wake)
     run = {
         "execution_id": "blocked",

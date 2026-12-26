@@ -1,18 +1,15 @@
 import logging
 from datetime import date
-from typing import Any, Literal
+from typing import Any
 
 import httpx
 from pymongo.errors import PyMongoError
 
-from app import warrant_availability
 from app.agents.execution import TradeExecutionAgent
 from app.agents.monitoring import WarrantSnapshot
 from app.agents.portfolio import PortfolioConstructionAgent
 from app.agents.risk import RiskAgent
-from app.agents.warrant_selection import WarrantSelectionAgent
-from app.config import resolve_warrant_selection_settings, settings
-from app.db import update_stage_progress
+from app.config import settings
 from app.depot_data import (
     fetch_held_since,
     fetch_holdings,
@@ -57,7 +54,7 @@ from app.warrant_underlyings import (
     fetch_warrant_underlying_map,
     resolve_underlying_names_from_universe,
 )
-from app.warrant_selection_context import build_warrant_selection_context
+from app.warrant_selection_workflow import run_warrant_selection
 
 logger = logging.getLogger(__name__)
 
@@ -125,81 +122,7 @@ class Pipeline:
         return await run_screening(run)
 
     async def _run_warrant_selection(self, run: dict) -> WarrantSelectionResult:
-        execution_id = run["execution_id"]
-        monitoring_data = run["stages"]["monitoring"]["result"]
-        monitoring = MonitoringResult.model_validate(monitoring_data)
-        screening = SelectionResult.model_validate(run["stages"]["screening"]["result"])
-        gate = self._screening_market_gate(run, screening)
-        blocked = gate.status == "blocked" or (
-            monitoring.market_gate is not None and monitoring.market_gate.status == "blocked"
-        )
-        ranking_metric = run.get("config_overrides", {}).get("screening", {}).get(
-            "ranking_metric", settings.screening.ranking_metric,
-        )
-        if blocked:
-            logger.warning("Market gate blocked new entries; searching eligible challengers for advisory comparison")
-        context = build_warrant_selection_context(
-            run,
-            screening,
-            monitoring,
-            blocked=blocked,
-            ranking_metric=ranking_metric,
-        )
-
-        # Absence from the ENTRY shortlist is normal for incumbents. Monitoring ranks
-        # use the full evaluated universe; missing ranks here mean unavailable/invalid data.
-        unranked_incumbents = context.challenger_ranking.unranked_incumbents
-        if unranked_incumbents:
-            logger.warning(
-                "Challenger discovery: retained underlyings lack valid %s ranks: %s; "
-                "benchmark uses ranked holdings only",
-                ranking_metric, ", ".join(unranked_incumbents),
-            )
-        for symbol in context.unresolved_roll_symbols:
-            logger.info(
-                "Roll candidate %s has no underlying ISIN in screening — cannot search replacement",
-                symbol,
-            )
-
-        async def on_progress(phase: Literal["entry", "roll"], done: int, total: int, active: list[str]) -> None:
-            await update_stage_progress(execution_id, "warrant_selection", {
-                "phase": phase, "done": done, "total": total, "active": active,
-                "challenger_count": len(context.challenger_ranking.symbols),
-            })
-
-        overrides = await warrant_availability.overrides_map()
-        ws_overrides = run.get("config_overrides", {}).get("warrant_selection", {})
-        ws_cfg = resolve_warrant_selection_settings(ws_overrides)
-        async with FinHubTool() as finhub:
-            await self._wake_finhub(execution_id, finhub, "warrant_selection")
-            result = await WarrantSelectionAgent(
-                finhub=finhub,
-                prices=context.prices,
-                min_days_to_expiry=ws_cfg.min_days_to_expiry,
-                max_days_to_expiry=ws_cfg.max_days_to_expiry,
-                strike_min_factor=ws_cfg.strike_min_factor,
-                strike_max_factor=ws_cfg.strike_max_factor,
-                min_score=ws_cfg.min_score,
-                spread_max_pct=ws_cfg.spread_max_pct,
-                atm_band_fallback=ws_cfg.atm_band_fallback,
-                max_selected=0 if blocked else monitoring.free_positions,
-                isin_overrides=overrides,
-                on_progress=on_progress,
-                roll_candidates=context.roll_candidates,
-                roll_min_improvement=ws_cfg.roll_min_improvement,
-                challenger_symbols=context.challenger_ranking.symbols,
-            ).run(SelectionResult(
-                selected=context.candidates,
-                scores={ticker.symbol: 1.0 for ticker in context.candidates},
-                rationale={},
-            ))
-
-        result.challenger_ranking_metric = ranking_metric
-        result.challenger_benchmark_symbol = context.challenger_ranking.benchmark_symbol
-        result.challenger_benchmark_rank = context.challenger_ranking.benchmark_rank
-        result.challenger_unranked_incumbents = unranked_incumbents
-        result.entry_blocked_by_market_gate = blocked
-        return result
+        return await run_warrant_selection(self, run)
 
     async def _run_monitoring(self, run: dict) -> MonitoringResult:
         return await run_monitoring(self, run)
